@@ -16,11 +16,13 @@ public class kumamaru : ModuleRules
 			"InputCore",
 			"EnhancedInput",
 			"UMG",
+			"Slate",
 			"SlateCore",
 			"MediaAssets",
 			"LevelSequence",
 			"MovieScene",
-			"GameplayCameras"
+			"GameplayCameras",
+			"DeveloperSettings"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] { });

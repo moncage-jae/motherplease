@@ -24,7 +24,7 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Kuma Save")
 	bool SaveKumaGame();
-
+	  
 	UFUNCTION(BlueprintCallable, Category = "Kuma Save")
 	bool LoadKumaGame();
 
@@ -89,9 +89,27 @@ private:
 	UFUNCTION()
 	void HandleChapterAmbienceFinished();
 
+	UPROPERTY(Config, EditAnywhere, Category = "Kuma Start Scene|Audio")
+	FName StartSceneLevelName = FName(TEXT("StartScene"));
+
+	UPROPERTY(EditDefaultsOnly, Category = "Kuma Start Scene|Audio")
+	TSoftObjectPtr<USoundBase> StartSceneBgmSound = TSoftObjectPtr<USoundBase>(FSoftObjectPath(TEXT("/Game/Audio/MP_themesong.MP_themesong")));
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> StartSceneBgmAudioComponent;
+
+	bool bStartSceneBgmShouldLoop = false;
+
+	UFUNCTION()
+	void HandleStartSceneBgmFinished();
+
 	void CaptureWorldState(UKumaSaveGame* SaveGameObject) const;
 	bool ApplyWorldState(const UKumaSaveGame* SaveGameObject) const;
+	void HandlePreLoadMap(const FString& MapName);
 	void HandlePostLoadMapWithWorld(UWorld* LoadedWorld);
+	void UpdateStartSceneBgmForWorld(UWorld* LoadedWorld);
+	void StartStartSceneBgm(UWorld* World);
+	void StopStartSceneBgm();
 	void ApplyPendingWorldState();
 	void TryStartChapterOne(UWorld* LoadedWorld);
 	void SpawnChapterOneDirector(UWorld* LoadedWorld);

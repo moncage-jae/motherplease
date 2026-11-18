@@ -5,6 +5,7 @@
 #include "AMPPlayerCharacter.h"
 #include "ArmControlComponent.h"
 #include "Components/AudioComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/GameInstance.h"
@@ -45,6 +46,7 @@ namespace KumaChapterTwo
 	const FName HeatNarration(TEXT("CH02_HEAT_NARRATION"));
 	const FName MiniGame1FirstMove(TEXT("CH02_MG1_FIRST_MOVE"));
 	const FName MiniGame1SecondMove(TEXT("CH02_MG1_SECOND_MOVE"));
+	const FName MiniGame1EndSequenceDialogue(TEXT("CH02_MG1_END_SEQUENCE"));
 	const FName MiniGame1Success(TEXT("CH02_MG1_SUCCESS"));
 	const FName MiniGame1Failure(TEXT("CH02_MG1_FAILURE"));
 	const FName MiniGame1SoundStart(TEXT("CH02_HEAT_05"));
@@ -52,6 +54,7 @@ namespace KumaChapterTwo
 	const FName Tomas(TEXT("tomas"));
 	const FName Hank(TEXT("hank"));
 	const FName Annie(TEXT("annie"));
+	constexpr float MiniGame1EndFadeSeconds = 0.75f;
 
 	bool IsActorBoundToName(const AActor* Actor, const FString& BindingName)
 	{
@@ -203,6 +206,7 @@ void AKumaChapterTwoDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(MiniGame1RestartTimer);
+		World->GetTimerManager().ClearTimer(MiniGame1EndFadeTimer);
 	}
 
 	Super::EndPlay(EndPlayReason);
@@ -323,12 +327,10 @@ void AKumaChapterTwoDirector::StartMotherMachineTreatment()
 	}
 	else
 	{
-		UE_LOG(LogKumaChapterTwo, Warning, TEXT("[KumaChapterTwo] Mother machine sequence could not start. Continuing when its dialogue ends."));
+		UE_LOG(LogKumaChapterTwo, Warning, TEXT("[KumaChapterTwo] Mother machine sequence could not start. Starting treatment dialogue immediately."));
 		bMotherMachineSequenceFinished = true;
+		PlayDialogue(KumaChapterTwo::MotherMachine, BuildMachineDialogue());
 	}
-
-	// Required simultaneous beat: dialogue starts immediately after playmachine1 begins.
-	PlayDialogue(KumaChapterTwo::MotherMachine, BuildMachineDialogue());
 }
 
 void AKumaChapterTwoDirector::TryStartPostMachineDialogue()
@@ -508,13 +510,43 @@ void AKumaChapterTwoDirector::StartMiniGame1Success()
 	if (!MotherMiniGame1EndSequencePlayer)
 	{
 		UE_LOG(LogKumaChapterTwo, Warning, TEXT("[KumaChapterTwo] MiniGame 1 end sequence could not start. Continuing with survival dialogue."));
-		StartMiniGame1SuccessDialogue();
+		BeginMiniGame1EndFade();
 		return;
 	}
 
 	MotherMiniGame1EndSequencePlayer->OnFinished.AddDynamic(this, &AKumaChapterTwoDirector::HandleMiniGame1EndSequenceFinished);
+	PlayDialogue(KumaChapterTwo::MiniGame1EndSequenceDialogue, BuildMiniGame1EndSequenceDialogue());
 	MotherMiniGame1EndSequencePlayer->Play();
 	UE_LOG(LogKumaChapterTwo, Log, TEXT("[KumaChapterTwo] MiniGame 1 button interaction succeeded."));
+}
+
+void AKumaChapterTwoDirector::BeginMiniGame1EndFade()
+{
+	APlayerController* PlayerController = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	if (PlayerController && PlayerController->PlayerCameraManager)
+	{
+		PlayerController->PlayerCameraManager->StartCameraFade(
+			0.f,
+			1.f,
+			KumaChapterTwo::MiniGame1EndFadeSeconds,
+			FLinearColor::Black,
+			false,
+			true);
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(MiniGame1EndFadeTimer);
+		World->GetTimerManager().SetTimer(
+			MiniGame1EndFadeTimer,
+			this,
+			&AKumaChapterTwoDirector::StartMiniGame1SuccessDialogue,
+			KumaChapterTwo::MiniGame1EndFadeSeconds,
+			false);
+		return;
+	}
+
+	StartMiniGame1SuccessDialogue();
 }
 
 void AKumaChapterTwoDirector::StartMiniGame1SuccessDialogue()
@@ -960,6 +992,14 @@ FKumaDialogueLine AKumaChapterTwoDirector::MakeAutoLine(FName LineId, FName Spea
 	return Line;
 }
 
+FKumaDialogueLine AKumaChapterTwoDirector::MakeInputLine(FName LineId, FName SpeakerId, const TCHAR* Text) const
+{
+	FKumaDialogueLine Line = MakeAutoLine(LineId, SpeakerId, Text);
+	Line.Options.AdvancePolicy = EKumaDialogueAdvancePolicy::WaitForInput;
+	Line.Options.bAdvanceWithSpace = true;
+	return Line;
+}
+
 UKumaDialogueSubsystem* AKumaChapterTwoDirector::GetDialogueSubsystem() const
 {
 	if (UGameInstance* GameInstance = GetGameInstance())
@@ -973,106 +1013,113 @@ UKumaDialogueSubsystem* AKumaChapterTwoDirector::GetDialogueSubsystem() const
 TArray<FKumaDialogueLine> AKumaChapterTwoDirector::BuildOpeningDialogue() const
 {
 	return {
-		MakeAutoLine(TEXT("CH02_OPEN_01"), KumaChapterTwo::Tomas, TEXT("Morning. Voices from downstairs. A visitor?")),
-		MakeAutoLine(TEXT("CH02_OPEN_02"), KumaChapterTwo::Tomas, TEXT("A machine I've never seen before. What on earth is that?"))
+		MakeInputLine(TEXT("CH02_OPEN_01"), KumaChapterTwo::Tomas, TEXT("아침이다. 아래층에서 말소리가 들린다. 손님인가?")),
+		MakeInputLine(TEXT("CH02_OPEN_02"), KumaChapterTwo::Tomas, TEXT("못보던 기계다. 이건 무슨 기계일까"))
 	};
 }
 
 TArray<FKumaDialogueLine> AKumaChapterTwoDirector::BuildHankDialogue() const
 {
 	return {
-		MakeAutoLine(TEXT("CH02_HANK_01"), KumaChapterTwo::Hank, TEXT("Tomas? It's Uncle Hank. Heard from the workers today — the treatment device should have arrived at the house by now.")),
-		MakeAutoLine(TEXT("CH02_HANK_02"), KumaChapterTwo::Hank, TEXT("It's something the military's been testing. They say it treats paralysis using thermal waves.. Too much to explain, I couldn't catch all of it.")),
-		MakeAutoLine(TEXT("CH02_HANK_03"), KumaChapterTwo::Hank, TEXT("It's still military-issue, so without yours truly, you wouldn't be getting your hands on it — I'll tell you that!")),
-		MakeAutoLine(TEXT("CH02_HANK_04"), KumaChapterTwo::Hank, TEXT("Still experimental, so who knows how effective it'll be. But worth trying something, right.")),
-		MakeAutoLine(TEXT("CH02_HANK_05"), KumaChapterTwo::Hank, TEXT("Hope it helps! If there's any problem, just sa— oh, right. You can't say anything.")),
-		MakeAutoLine(TEXT("CH02_HANK_06"), KumaChapterTwo::Hank, TEXT("Anyway, I'm rooting for you, Tomas! Talk again soon."))
+		MakeInputLine(TEXT("CH02_HANK_01"), KumaChapterTwo::Hank, TEXT("토마스? 행크 삼촌이다. 오늘 인부들한테 연락 받았어 지금쯤이면 집에 치료기가 도착했겠구나")),
+		MakeInputLine(TEXT("CH02_HANK_02"), KumaChapterTwo::Hank, TEXT("군쪽에서 실험중인 치료기야 온열파장으로 마비를 치료한다고 하던데.. 자세한건 너무 길어서 못들었어")),
+		MakeInputLine(TEXT("CH02_HANK_03"), KumaChapterTwo::Hank, TEXT("아직은 군용이라 이 행크님 아니었으면 못구한다 이말이야!")),
+		MakeInputLine(TEXT("CH02_HANK_04"), KumaChapterTwo::Hank, TEXT("아직 실험중인 장비라 얼마나 효과가 있을지는 모르겠구나. 그래도 뭐라도 해보는게 좋겠지")),
+		MakeInputLine(TEXT("CH02_HANK_05"), KumaChapterTwo::Hank, TEXT("도움이 되길 바란다! 문제가 생기면 언제든지 말.. 아 말은 못하겠지")),
+		MakeInputLine(TEXT("CH02_HANK_06"), KumaChapterTwo::Hank, TEXT("아무튼 응원한다 토마스! 또 연락할게"))
 	};
 }
 
 TArray<FKumaDialogueLine> AKumaChapterTwoDirector::BuildPostHankDialogue() const
 {
 	return {
-		MakeAutoLine(TEXT("CH02_POST_HANK_01"), KumaChapterTwo::Tomas, TEXT("I miss Uncle Hank.")),
-		MakeAutoLine(TEXT("CH02_POST_HANK_02"), KumaChapterTwo::Tomas, TEXT("Will this machine actually cure me? Uncle Hank has sent so many 'treatment devices' over the years. So many failures.")),
-		MakeAutoLine(TEXT("CH02_POST_HANK_03"), KumaChapterTwo::Tomas, TEXT("The massage machine two years ago was the worst. Two hours of being tickled — genuine torture.")),
-		MakeAutoLine(TEXT("CH02_POST_HANK_04"), KumaChapterTwo::Tomas, TEXT("I remember Mom finally throwing it out only after I'd cried my eyes out.")),
-		MakeAutoLine(TEXT("CH02_POST_HANK_05"), KumaChapterTwo::Tomas, TEXT("I'm sure Mother put in another enormous request. Uncle Hank's voice sounded so thoroughly fed up."))
+		MakeInputLine(TEXT("CH02_POST_HANK_01"), KumaChapterTwo::Tomas, TEXT("행크 삼촌이 보고싶네")),
+		MakeInputLine(TEXT("CH02_POST_HANK_02"), KumaChapterTwo::Tomas, TEXT("이번 기계는 날 치료할 수 있을까? 지금까지 행크삼촌이 정말 많은 '치료기'를 보냈었고, 정말 많은 실패가 있었지")),
+		MakeInputLine(TEXT("CH02_POST_HANK_03"), KumaChapterTwo::Tomas, TEXT("제작년 마사지 기계가 최악이었지 두시간동안 간지럼을 당하는건 정말 고문이었어")),
+		MakeInputLine(TEXT("CH02_POST_HANK_04"), KumaChapterTwo::Tomas, TEXT("결국 눈물로 범벅이 되어서야 엄마가 그 기계를 버렸던 기억이 나")),
+		MakeInputLine(TEXT("CH02_POST_HANK_05"), KumaChapterTwo::Tomas, TEXT("어머니가 이번에도 엄청 부탁한게 틀림없어. 행크 삼촌 목소리가 엄청 질려있었거든"))
 	};
 }
 
 TArray<FKumaDialogueLine> AKumaChapterTwoDirector::BuildMotherDialogue() const
 {
 	return {
-		MakeAutoLine(TEXT("CH02_MOTHER_01"), KumaChapterTwo::Annie, TEXT("Thank you! Yes, yes~")),
-		MakeAutoLine(TEXT("CH02_MOTHER_02"), KumaChapterTwo::Annie, TEXT("Tomas sweetie, isn't it wonderful? It's called the THERMACORE-3000. They say it was developed to treat soldiers paralyzed by poison gas!")),
-		MakeAutoLine(TEXT("CH02_MOTHER_03"), KumaChapterTwo::Annie, TEXT("Oh, I just have a feeling this time — you're really going to get up. I'm so excited!")),
-		MakeAutoLine(TEXT("CH02_MOTHER_04"), KumaChapterTwo::Annie, TEXT("Hank really should have told us about this sooner.")),
-		MakeAutoLine(TEXT("CH02_MOTHER_05"), KumaChapterTwo::Annie, TEXT("I'm already looking forward to winter! I'll bake you the most delicious chocolate cake."))
+		MakeInputLine(TEXT("CH02_MOTHER_01"), KumaChapterTwo::Annie, TEXT("감사합니다! ~네~")),
+		MakeInputLine(TEXT("CH02_MOTHER_02"), KumaChapterTwo::Annie, TEXT("토마스 아가 정말 멋지지 않니? THERMACORE-3000 이라는 치료기야. 독가스에 마비된 군인들을 치료하기 위해서 개발되었다고 하더구나!")),
+		MakeInputLine(TEXT("CH02_MOTHER_03"), KumaChapterTwo::Annie, TEXT("오 이번엔 정말 네가 일어날 것만 같은 예감이 들어 아주 기대되는구나!")),
+		MakeInputLine(TEXT("CH02_MOTHER_04"), KumaChapterTwo::Annie, TEXT("행크도 정말 이런게 있으면 더 빨리 말했어야지")),
+		MakeInputLine(TEXT("CH02_MOTHER_05"), KumaChapterTwo::Annie, TEXT("벌써 겨울이 기다려지는구나! 정말 맛있는 초콜릿 케이크를 구워줄게"))
 	};
 }
 
 TArray<FKumaDialogueLine> AKumaChapterTwoDirector::BuildMachineDialogue() const
 {
 	return {
-		MakeAutoLine(TEXT("CH02_MACHINE_01"), KumaChapterTwo::Annie, TEXT("How does it feel, sweetheart? Is the treatment working?")),
-		MakeAutoLine(TEXT("CH02_MACHINE_02"), KumaChapterTwo::Annie, TEXT("If only you could say even a little something.."))
+		MakeInputLine(TEXT("CH02_MACHINE_01"), KumaChapterTwo::Annie, TEXT("어떠니 아가, 치료가 효과 있니?")),
+		MakeInputLine(TEXT("CH02_MACHINE_02"), KumaChapterTwo::Annie, TEXT("조금이라도 말 할 수 있으면 좋으련만.."))
 	};
 }
 
 TArray<FKumaDialogueLine> AKumaChapterTwoDirector::BuildPostMachineDialogue() const
 {
 	return {
-		MakeAutoLine(TEXT("CH02_POST_MACHINE_01"), KumaChapterTwo::Annie, TEXT("I'm not expecting you to be cured all at once. Keep at it and I'm sure you'll get better.")),
-		MakeAutoLine(TEXT("CH02_POST_MACHINE_02"), KumaChapterTwo::Annie, TEXT("Oh! What am I doing standing around.")),
-		MakeAutoLine(TEXT("CH02_POST_MACHINE_03"), KumaChapterTwo::Annie, TEXT("I'm going to fetch Father Joseph from the church, sweetie. This treatment device needs to be blessed.")),
-		MakeAutoLine(TEXT("CH02_POST_MACHINE_04"), KumaChapterTwo::Annie, TEXT("I'll be right back, don't worry!"))
+		MakeInputLine(TEXT("CH02_POST_MACHINE_01"), KumaChapterTwo::Annie, TEXT("한번에 낫기를 바란건 아니니까 꾸준히 하면 좋아질거야 분명히")),
+		MakeInputLine(TEXT("CH02_POST_MACHINE_02"), KumaChapterTwo::Annie, TEXT("아하! 이럴때가 아니지")),
+		MakeInputLine(TEXT("CH02_POST_MACHINE_03"), KumaChapterTwo::Annie, TEXT("교회에 가서 신부님을 모셔올게 아가, 이 치료기도 축성해야겠어")),
+		MakeInputLine(TEXT("CH02_POST_MACHINE_04"), KumaChapterTwo::Annie, TEXT("금방 올테니 걱정하지 마렴! "))
 	};
 }
 
 TArray<FKumaDialogueLine> AKumaChapterTwoDirector::BuildHeatDialogue() const
 {
 	return {
-		MakeAutoLine(TEXT("CH02_HEAT_01"), KumaChapterTwo::Tomas, TEXT("Warmth begins to seep through the thin sheet.")),
-		MakeAutoLine(TEXT("CH02_HEAT_02"), KumaChapterTwo::Tomas, TEXT("Probably just another glorified heater. No sudden urge to move.")),
-		MakeAutoLine(TEXT("CH02_HEAT_03"), KumaChapterTwo::Tomas, TEXT("It is warm, though. I'll give it that.")),
-		MakeAutoLine(TEXT("CH02_HEAT_04"), KumaChapterTwo::Tomas, TEXT("Actually, it's getting a little hot.")),
-		MakeAutoLine(TEXT("CH02_HEAT_05"), KumaChapterTwo::Tomas, TEXT("No — it's definitely hot. Something is wrong.")),
-		MakeAutoLine(TEXT("CH02_HEAT_06"), KumaChapterTwo::Tomas, TEXT("This is nothing like that tickling massage machine. If I can't stop this thing, I'll slowly cook to death before Mother gets back.")),
-		MakeAutoLine(TEXT("CH02_HEAT_07"), KumaChapterTwo::Tomas, TEXT("I can't scream. And even if I could, there's no one to hear it.")),
-		MakeAutoLine(TEXT("CH02_HEAT_08"), KumaChapterTwo::Tomas, TEXT("I have to move.")),
-		MakeAutoLine(TEXT("CH02_HEAT_09"), KumaChapterTwo::Tomas, TEXT("I have to move!"))
+		MakeInputLine(TEXT("CH02_HEAT_01"), KumaChapterTwo::Tomas, TEXT("얇은 시트 위로 온기가 느껴지기 시작한다.")),
+		MakeInputLine(TEXT("CH02_HEAT_02"), KumaChapterTwo::Tomas, TEXT("아마 이 기계도 그냥 난로에 그친것 같다. 갑자기 몸이 움직일거 같은 느낌은 들지 않는다.")),
+		MakeInputLine(TEXT("CH02_HEAT_03"), KumaChapterTwo::Tomas, TEXT("확실히 따뜻하긴 하다.")),
+		MakeInputLine(TEXT("CH02_HEAT_04"), KumaChapterTwo::Tomas, TEXT("아니 조금 뜨거운거 같다")),
+		MakeInputLine(TEXT("CH02_HEAT_05"), KumaChapterTwo::Tomas, TEXT("아니, 확실히 뜨겁다. 무언가 잘못된거 같다.")),
+		MakeInputLine(TEXT("CH02_HEAT_06"), KumaChapterTwo::Tomas, TEXT("간지러운 마사지 기계와는 다르다. 이 기계를 멈추지 못하면 어머니가 돌아오기 전에 천천히 구워져 죽을게 분명하다.")),
+		MakeInputLine(TEXT("CH02_HEAT_07"), KumaChapterTwo::Tomas, TEXT("소리를 지를수도, 소리를 질러봤자 들을 사람도 없다.")),
+		MakeAutoLine(TEXT("CH02_HEAT_08"), KumaChapterTwo::Tomas, TEXT("움직여야 한다.")),
+		MakeAutoLine(TEXT("CH02_HEAT_09"), KumaChapterTwo::Tomas, TEXT("움직여야 한다!"))
 	};
 }
 
 TArray<FKumaDialogueLine> AKumaChapterTwoDirector::BuildMiniGame1FirstMoveDialogue() const
 {
 	return {
-		MakeAutoLine(TEXT("CH02_MG1_MOVE_01"), KumaChapterTwo::Tomas, TEXT("Move!! Please!!"))
+		MakeAutoLine(TEXT("CH02_MG1_MOVE_01"), KumaChapterTwo::Tomas, TEXT("움직여라!! 제발!!"))
 	};
 }
 
 TArray<FKumaDialogueLine> AKumaChapterTwoDirector::BuildMiniGame1SecondMoveDialogue() const
 {
 	return {
-		MakeAutoLine(TEXT("CH02_MG1_MOVE_02"), KumaChapterTwo::Tomas, TEXT("It's moving! I can move!")),
-		MakeAutoLine(TEXT("CH02_MG1_MOVE_03"), KumaChapterTwo::Tomas, TEXT("Even if it's just a little, I can move!"))
+		MakeAutoLine(TEXT("CH02_MG1_MOVE_02"), KumaChapterTwo::Tomas, TEXT("움직인다! 움직일 수 있어!")),
+		MakeAutoLine(TEXT("CH02_MG1_MOVE_03"), KumaChapterTwo::Tomas, TEXT("아주 조금씩이지만, 움직일 수 있어!"))
+	};
+}
+
+TArray<FKumaDialogueLine> AKumaChapterTwoDirector::BuildMiniGame1EndSequenceDialogue() const
+{
+	return {
+		MakeAutoLine(TEXT("CH02_MG1_END_SEQUENCE_01"), KumaChapterTwo::Annie, TEXT("토마스? 아가 조셉 신부님이 오셨단다"))
 	};
 }
 
 TArray<FKumaDialogueLine> AKumaChapterTwoDirector::BuildMiniGame1SuccessDialogue() const
 {
 	return {
-		MakeAutoLine(TEXT("CH02_MG1_SUCCESS_01"), KumaChapterTwo::Annie, TEXT("Tomas? Sweetie, Father Joseph is here.")),
-		MakeAutoLine(TEXT("CH02_MG1_SUCCESS_02"), KumaChapterTwo::Annie, TEXT("Tomas? Tomas!")),
-		MakeAutoLine(TEXT("CH02_MG1_SUCCESS_03"), KumaChapterTwo::Tomas, TEXT("My mind grows faint. The tension drains away in the relief of survival."))
+		MakeAutoLine(TEXT("CH02_MG1_SUCCESS_01"), KumaChapterTwo::Annie, TEXT("토마스? 토마스!")),
+		MakeAutoLine(TEXT("CH02_MG1_SUCCESS_02"), KumaChapterTwo::Tomas, TEXT("정신이 옅어진다. 생존의 안도감에 긴장이 풀린다.")),
+		MakeAutoLine(TEXT("CH02_MG1_SUCCESS_03"), KumaChapterTwo::Tomas, TEXT("엄마.. 엄마.."))
 	};
 }
 
 TArray<FKumaDialogueLine> AKumaChapterTwoDirector::BuildMiniGame1FailureDialogue() const
 {
 	return {
-		MakeAutoLine(TEXT("CH02_MG1_FAILURE_01"), KumaChapterTwo::Tomas, TEXT("Mom.. Mom.."))
+		MakeAutoLine(TEXT("CH02_MG1_FAILURE_01"), KumaChapterTwo::Tomas, TEXT("엄마.. 엄마.."))
 	};
 }
 
@@ -1166,7 +1213,7 @@ void AKumaChapterTwoDirector::HandleMotherMachineSequenceFinished()
 	}
 	LockMotherInMachineFinalPose();
 	bMotherMachineSequenceFinished = true;
-	TryStartPostMachineDialogue();
+	PlayDialogue(KumaChapterTwo::MotherMachine, BuildMachineDialogue());
 }
 
 void AKumaChapterTwoDirector::HandleMotherExitSequenceFinished()
@@ -1184,5 +1231,5 @@ void AKumaChapterTwoDirector::HandleMiniGame1EndSequenceFinished()
 	{
 		MotherMiniGame1EndSequencePlayer->OnFinished.RemoveDynamic(this, &AKumaChapterTwoDirector::HandleMiniGame1EndSequenceFinished);
 	}
-	StartMiniGame1SuccessDialogue();
+	BeginMiniGame1EndFade();
 }

@@ -134,6 +134,7 @@ void AAMPPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 	PlayerInputComponent->BindAxis(TEXT("MP_LookYaw"), this, &AAMPPlayerCharacter::HandleMiniGameLookYaw);
 	PlayerInputComponent->BindAxis(TEXT("MP_LookPitch"), this, &AAMPPlayerCharacter::HandleMiniGameLookPitch);
 }
+
 	void AAMPPlayerCharacter::Move(const FInputActionValue& Value)
 {
 	// input is a Vector2D

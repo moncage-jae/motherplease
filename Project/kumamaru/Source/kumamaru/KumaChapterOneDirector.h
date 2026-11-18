@@ -74,6 +74,7 @@ private:
 	ULevelSequencePlayer* CreateSequencePlayer(const TSoftObjectPtr<ULevelSequence>& SequenceAsset, bool bLooping, TObjectPtr<ALevelSequenceActor>& OutSequenceActor, bool bPauseAtEnd = false) const;
 	void PlayDialogue(FName OwnerId, const TArray<FKumaDialogueLine>& Lines) const;
 	FKumaDialogueLine MakeAutoLine(FName LineId, FName SpeakerId, const TCHAR* Text) const;
+	FKumaDialogueLine MakeInputLine(FName LineId, FName SpeakerId, const TCHAR* Text) const;
 	UKumaDialogueSubsystem* GetDialogueSubsystem() const;
 
 	TArray<FKumaDialogueLine> BuildRoomNarration() const;
@@ -122,7 +123,7 @@ private:
 	float TypingCharactersPerSecond = 30.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Kuma Chapter 1|Timing", meta = (ClampMin = "0.0"))
-	float AutoAdvanceDelaySeconds = 1.f;
+	float AutoAdvanceDelaySeconds = 2.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Kuma Chapter 1|Timing", meta = (ClampMin = "0.0"))
 	float MotherEnterDialogueDelaySeconds = 1.f;

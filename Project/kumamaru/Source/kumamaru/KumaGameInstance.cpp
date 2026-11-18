@@ -8,6 +8,7 @@
 #include "KumaSaveGame.h"
 #include "KumaStoryFlowSubsystem.h"
 #include "Components/AudioComponent.h"
+#include "Components/PrimitiveComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -35,10 +36,29 @@ namespace
 		static const TSet<FName> TargetModelNames = {
 			TEXT("SM_IR2"),
 			TEXT("SM_IR_RMC_IR_RMC"),
-			TEXT("SM_IR_RMC_IR_RMC_Button")
+			TEXT("SM_IR_RMC_IR_RMC_Button"),
+			// C_Test's placed actors have the names above, but packaged builds
+			// resolve their actual static-mesh assets below.
+			TEXT("SM_IR"),
+			TEXT("SM_IR_RMC"),
+			TEXT("SM_IR_RMC_Button")
 		};
 
-		int32 ChangedComponentCount = 0;
+		auto IsTargetModelName = [](const FName CandidateName)
+		{
+			const FString CandidateString = CandidateName.ToString();
+			for (const FName TargetName : TargetModelNames)
+			{
+				const FString TargetString = TargetName.ToString();
+				if (CandidateName == TargetName || CandidateString.StartsWith(TargetString, ESearchCase::IgnoreCase))
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+
+		int32 ChangedActorCount = 0;
 		for (TActorIterator<AActor> ActorIt(World); ActorIt; ++ActorIt)
 		{
 			AActor* Actor = *ActorIt;
@@ -47,34 +67,49 @@ namespace
 				continue;
 			}
 
-			TInlineComponentArray<UStaticMeshComponent*> MeshComponents;
-			Actor->GetComponents(MeshComponents);
-			for (UStaticMeshComponent* MeshComponent : MeshComponents)
-			{
-				if (!MeshComponent)
-				{
-					continue;
-				}
-
-				const UStaticMesh* StaticMesh = MeshComponent->GetStaticMesh();
-				bool bIsTargetModel = TargetModelNames.Contains(Actor->GetFName())
-					|| TargetModelNames.Contains(MeshComponent->GetFName())
-					|| (StaticMesh && TargetModelNames.Contains(StaticMesh->GetFName()));
+			bool bActorMatchesTarget = IsTargetModelName(Actor->GetFName());
 #if WITH_EDITOR
-				bIsTargetModel |= TargetModelNames.Contains(FName(*Actor->GetActorLabel()));
+			bActorMatchesTarget |= IsTargetModelName(FName(*Actor->GetActorLabel()));
 #endif
-				if (!bIsTargetModel)
+
+			TInlineComponentArray<UPrimitiveComponent*> PrimitiveComponents;
+			Actor->GetComponents(PrimitiveComponents);
+			bool bActorContainsTargetModel = bActorMatchesTarget;
+			for (UPrimitiveComponent* PrimitiveComponent : PrimitiveComponents)
+			{
+				if (!PrimitiveComponent)
 				{
 					continue;
 				}
 
-				MeshComponent->SetVisibility(bVisible, true);
-				MeshComponent->SetHiddenInGame(!bVisible, true);
-				++ChangedComponentCount;
+				const UStaticMeshComponent* StaticMeshComponent = Cast<UStaticMeshComponent>(PrimitiveComponent);
+				const UStaticMesh* StaticMesh = StaticMeshComponent ? StaticMeshComponent->GetStaticMesh() : nullptr;
+				bActorContainsTargetModel |= IsTargetModelName(PrimitiveComponent->GetFName())
+					|| (StaticMesh && IsTargetModelName(StaticMesh->GetFName()));
 			}
+
+			if (!bActorContainsTargetModel)
+			{
+				continue;
+			}
+
+			// Hiding the entire actor prevents packaged builds from rendering a mesh
+			// through a child, instanced, or non-static primitive component.
+			Actor->SetActorHiddenInGame(!bVisible);
+			for (UPrimitiveComponent* PrimitiveComponent : PrimitiveComponents)
+			{
+				if (!PrimitiveComponent)
+				{
+					continue;
+				}
+
+				PrimitiveComponent->SetVisibility(bVisible, true);
+				PrimitiveComponent->SetHiddenInGame(!bVisible, true);
+			}
+			++ChangedActorCount;
 		}
 
-		UE_LOG(LogKumaSave, Log, TEXT("[KumaChapterVisibility] %d target model component(s) are now %s."), ChangedComponentCount, bVisible ? TEXT("visible") : TEXT("hidden"));
+		UE_LOG(LogKumaSave, Log, TEXT("[KumaChapterVisibility] %d target model actor(s) are now %s."), ChangedActorCount, bVisible ? TEXT("visible") : TEXT("hidden"));
 	}
 }
 
@@ -82,12 +117,16 @@ void UKumaGameInstance::Init()
 {
 	Super::Init();
 
+	FCoreUObjectDelegates::PreLoadMap.AddUObject(this, &UKumaGameInstance::HandlePreLoadMap);
 	FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &UKumaGameInstance::HandlePostLoadMapWithWorld);
+	UpdateStartSceneBgmForWorld(GetWorld());
 }
 
 void UKumaGameInstance::Shutdown()
 {
 	StopChapterAmbience();
+	StopStartSceneBgm();
+	FCoreUObjectDelegates::PreLoadMap.RemoveAll(this);
 	FCoreUObjectDelegates::PostLoadMapWithWorld.RemoveAll(this);
 
 	Super::Shutdown();
@@ -255,8 +294,15 @@ bool UKumaGameInstance::ApplyWorldState(const UKumaSaveGame* SaveGameObject) con
 	return bAppliedAnyState;
 }
 
+void UKumaGameInstance::HandlePreLoadMap(const FString& MapName)
+{
+	StopStartSceneBgm();
+}
+
 void UKumaGameInstance::HandlePostLoadMapWithWorld(UWorld* LoadedWorld)
 {
+	UpdateStartSceneBgmForWorld(LoadedWorld);
+
 	if (bStartChapterTwoAfterMapLoad && LoadedWorld && LoadedWorld->IsGameWorld())
 	{
 		bStartChapterTwoAfterMapLoad = false;
@@ -328,6 +374,76 @@ void UKumaGameInstance::HandleChapterAmbienceFinished()
 	if (bChapterAmbienceShouldLoop && ChapterAmbienceAudioComponent)
 	{
 		ChapterAmbienceAudioComponent->Play(0.f);
+	}
+}
+
+void UKumaGameInstance::UpdateStartSceneBgmForWorld(UWorld* LoadedWorld)
+{
+	if (!LoadedWorld || !LoadedWorld->IsGameWorld())
+	{
+		return;
+	}
+
+	const FName CurrentLevelName(*UGameplayStatics::GetCurrentLevelName(LoadedWorld, true));
+	if (CurrentLevelName.IsEqual(StartSceneLevelName, ENameCase::IgnoreCase))
+	{
+		// PIE creates the world before its audio device is attached. Starting on
+		// the next tick guarantees that SpawnSound2D has an audio device to use.
+		LoadedWorld->GetTimerManager().SetTimerForNextTick(
+			FTimerDelegate::CreateUObject(this, &UKumaGameInstance::StartStartSceneBgm, LoadedWorld));
+	}
+	else
+	{
+		StopStartSceneBgm();
+	}
+}
+
+void UKumaGameInstance::StartStartSceneBgm(UWorld* World)
+{
+	if (!World || (StartSceneBgmAudioComponent && StartSceneBgmAudioComponent->IsPlaying()))
+	{
+		return;
+	}
+
+	StopStartSceneBgm();
+
+	USoundBase* BgmSound = StartSceneBgmSound.LoadSynchronous();
+	if (!BgmSound)
+	{
+		UE_LOG(LogKumaSave, Warning, TEXT("[KumaAudio] Could not load StartScene BGM: %s"), *StartSceneBgmSound.ToSoftObjectPath().ToString());
+		return;
+	}
+
+	bStartSceneBgmShouldLoop = true;
+	StartSceneBgmAudioComponent = UGameplayStatics::SpawnSound2D(World, BgmSound, 1.f, 1.f, 0.f, nullptr, false, false);
+	if (!StartSceneBgmAudioComponent)
+	{
+		bStartSceneBgmShouldLoop = false;
+		UE_LOG(LogKumaSave, Warning, TEXT("[KumaAudio] Could not create the StartScene BGM audio component."));
+		return;
+	}
+
+	StartSceneBgmAudioComponent->OnAudioFinished.AddDynamic(this, &UKumaGameInstance::HandleStartSceneBgmFinished);
+	UE_LOG(LogKumaSave, Log, TEXT("[KumaAudio] StartScene BGM started and will loop while StartScene is active."));
+}
+
+void UKumaGameInstance::StopStartSceneBgm()
+{
+	bStartSceneBgmShouldLoop = false;
+	if (StartSceneBgmAudioComponent)
+	{
+		StartSceneBgmAudioComponent->OnAudioFinished.RemoveDynamic(this, &UKumaGameInstance::HandleStartSceneBgmFinished);
+		StartSceneBgmAudioComponent->Stop();
+		StartSceneBgmAudioComponent = nullptr;
+		UE_LOG(LogKumaSave, Log, TEXT("[KumaAudio] StartScene BGM stopped."));
+	}
+}
+
+void UKumaGameInstance::HandleStartSceneBgmFinished()
+{
+	if (bStartSceneBgmShouldLoop && StartSceneBgmAudioComponent)
+	{
+		StartSceneBgmAudioComponent->Play(0.f);
 	}
 }
 

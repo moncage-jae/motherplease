@@ -4,11 +4,51 @@
 
 #include "Blueprint/UserWidget.h"
 #include "Engine/World.h"
+#include "Framework/Application/IInputProcessor.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Input/Events.h"
+#include "InputCoreTypes.h"
 #include "KumaDialogueTypingComponent.h"
 #include "TimerManager.h"
 #include "UObject/UObjectIterator.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogKumaDialogue, Log, All);
+
+class FKumaDialogueInputPreprocessor final : public IInputProcessor
+{
+public:
+	explicit FKumaDialogueInputPreprocessor(UKumaDialogueSubsystem* InDialogueSubsystem)
+		: DialogueSubsystem(InDialogueSubsystem)
+	{
+	}
+
+	virtual void Tick(const float, FSlateApplication&, TSharedRef<ICursor>) override
+	{
+	}
+
+	virtual bool HandleKeyDownEvent(FSlateApplication& SlateApp, const FKeyEvent& InKeyEvent) override
+	{
+		if (InKeyEvent.GetKey() != EKeys::SpaceBar)
+		{
+			return false;
+		}
+
+		if (UKumaDialogueSubsystem* Subsystem = DialogueSubsystem.Get())
+		{
+			return Subsystem->HandleSpaceBarPressed();
+		}
+
+		return false;
+	}
+
+private:
+	TWeakObjectPtr<UKumaDialogueSubsystem> DialogueSubsystem;
+};
+
+namespace
+{
+	TMap<UKumaDialogueSubsystem*, TSharedPtr<FKumaDialogueInputPreprocessor>> DialogueInputPreprocessors;
+}
 
 UKumaDialogueSubsystem::UKumaDialogueSubsystem()
 {
@@ -24,10 +64,13 @@ void UKumaDialogueSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		TypingComponent->OnCharacterRevealed.AddUObject(this, &UKumaDialogueSubsystem::HandleTypingTextUpdated);
 		TypingComponent->OnTypingCompleted.AddUObject(this, &UKumaDialogueSubsystem::HandleTypingCompleted);
 	}
+
+	RegisterDialogueInputPreprocessor();
 }
 
 void UKumaDialogueSubsystem::Deinitialize()
 {
+	UnregisterDialogueInputPreprocessor();
 	ClearAutoAdvanceTimer();
 	CancelTyping();
 
@@ -197,6 +240,7 @@ bool UKumaDialogueSubsystem::StartLine(int32 LineIndex)
 
 	const FKumaDialogueLine& DialogueLine = ActiveLines[ActiveLineIndex];
 	LastCompletedLineId = DialogueLine.LineId;
+	RegisterDialogueInputPreprocessor();
 	UE_LOG(LogKumaDialogue, Log, TEXT("[KumaDialogue] Started line. Owner=%s Line=%s Speaker=%s"), *ActiveOwnerId.ToString(), *DialogueLine.LineId.ToString(), *DialogueLine.SpeakerId.ToString());
 	OnDialogueLineStarted.Broadcast(DialogueLine.LineId, DialogueLine.SpeakerId, DialogueLine.Text);
 
@@ -272,6 +316,53 @@ void UKumaDialogueSubsystem::FinishDialogueSequence(bool bCloseWidget)
 	}
 
 	OnDialogueSequenceFinished.Broadcast(FinishedOwnerId, LastLineId);
+}
+
+void UKumaDialogueSubsystem::RegisterDialogueInputPreprocessor()
+{
+	if (DialogueInputPreprocessors.Contains(this) || !FSlateApplication::IsInitialized())
+	{
+		return;
+	}
+
+	TSharedPtr<FKumaDialogueInputPreprocessor> InputPreprocessor = MakeShared<FKumaDialogueInputPreprocessor>(this);
+	if (FSlateApplication::Get().RegisterInputPreProcessor(InputPreprocessor, 0))
+	{
+		DialogueInputPreprocessors.Add(this, InputPreprocessor);
+		UE_LOG(LogKumaDialogue, Log, TEXT("[KumaDialogue] Dialogue Space input preprocessor registered."));
+	}
+	else
+	{
+		UE_LOG(LogKumaDialogue, Warning, TEXT("[KumaDialogue] Dialogue Space input preprocessor was not registered."));
+	}
+}
+
+void UKumaDialogueSubsystem::UnregisterDialogueInputPreprocessor()
+{
+	if (TSharedPtr<FKumaDialogueInputPreprocessor>* InputPreprocessor = DialogueInputPreprocessors.Find(this))
+	{
+		if (FSlateApplication::IsInitialized())
+		{
+			FSlateApplication::Get().UnregisterInputPreProcessor(*InputPreprocessor);
+		}
+
+		DialogueInputPreprocessors.Remove(this);
+	}
+}
+
+bool UKumaDialogueSubsystem::HandleSpaceBarPressed()
+{
+	const FKumaDialogueLine* ActiveLine = GetActiveLine();
+	if (!ActiveLine || !ActiveLine->Options.bAdvanceWithSpace)
+	{
+		return false;
+	}
+
+	const FName ActiveLineId = ActiveLine->LineId;
+	const bool bAdvanced = AdvanceDialogue();
+	UE_LOG(LogKumaDialogue, Log, TEXT("[KumaDialogue] Space captured. Owner=%s Line=%s Advanced=%s"),
+		*ActiveOwnerId.ToString(), *ActiveLineId.ToString(), bAdvanced ? TEXT("true") : TEXT("false"));
+	return true;
 }
 
 void UKumaDialogueSubsystem::ClearAutoAdvanceTimer()

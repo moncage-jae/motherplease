@@ -74,6 +74,7 @@ private:
 	void StartMiniGame1ButtonCountdown();
 	void BeginMiniGame1ButtonCountdown();
 	void StartMiniGame1Success();
+	void BeginMiniGame1EndFade();
 	void StartMiniGame1SuccessDialogue();
 	void StartMiniGame1Failure();
 	void RestartMiniGame1();
@@ -94,6 +95,7 @@ private:
 	void LockMotherInMachineFinalPose() const;
 	void PlayDialogue(FName OwnerId, const TArray<FKumaDialogueLine>& Lines) const;
 	FKumaDialogueLine MakeAutoLine(FName LineId, FName SpeakerId, const TCHAR* Text) const;
+	FKumaDialogueLine MakeInputLine(FName LineId, FName SpeakerId, const TCHAR* Text) const;
 	UKumaDialogueSubsystem* GetDialogueSubsystem() const;
 
 	TArray<FKumaDialogueLine> BuildOpeningDialogue() const;
@@ -105,6 +107,7 @@ private:
 	TArray<FKumaDialogueLine> BuildHeatDialogue() const;
 	TArray<FKumaDialogueLine> BuildMiniGame1FirstMoveDialogue() const;
 	TArray<FKumaDialogueLine> BuildMiniGame1SecondMoveDialogue() const;
+	TArray<FKumaDialogueLine> BuildMiniGame1EndSequenceDialogue() const;
 	TArray<FKumaDialogueLine> BuildMiniGame1SuccessDialogue() const;
 	TArray<FKumaDialogueLine> BuildMiniGame1FailureDialogue() const;
 
@@ -161,7 +164,7 @@ private:
 	float TypingCharactersPerSecond = 30.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Kuma Chapter 2|Timing", meta = (ClampMin = "0.0"))
-	float AutoAdvanceDelaySeconds = 1.f;
+	float AutoAdvanceDelaySeconds = 2.f;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UKumaDialogueBoxWidget> DialogueWidget;
@@ -218,4 +221,5 @@ private:
 	EKumaMiniGame1Phase MiniGame1Phase = EKumaMiniGame1Phase::Inactive;
 	float MiniGame1RemainingSeconds = 60.f;
 	FTimerHandle MiniGame1RestartTimer;
+	FTimerHandle MiniGame1EndFadeTimer;
 };

@@ -4,6 +4,7 @@
 
 #include "ArmControlComponent.h"
 #include "Engine/GameInstance.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
@@ -24,6 +25,8 @@
 #include "LevelSequencePlayer.h"
 #include "MediaPlayer.h"
 #include "FileMediaSource.h"
+#include "HAL/FileManager.h"
+#include "Misc/Paths.h"
 #include "Materials/MaterialInterface.h"
 #include "Sound/SoundBase.h"
 
@@ -194,6 +197,17 @@ void AKumaChapterOneDirector::StartTVVideoPlayback()
 		return;
 	}
 
+	// FileMediaSource stores an editor-machine absolute path. Override it with the
+	// packaged Movies location so the same source works in an installed build.
+	const FString PackagedVideoPath = FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Movies/mp_cave.mp4"));
+	if (!IFileManager::Get().FileExists(*PackagedVideoPath))
+	{
+		UE_LOG(LogKumaChapterOne, Error, TEXT("[KumaChapterOne] Packaged TV video is missing: %s"), *PackagedVideoPath);
+		RestoreTVOriginalMaterial();
+		return;
+	}
+	MediaSource->SetFilePath(PackagedVideoPath);
+
 	UStaticMeshComponent* TVMesh = nullptr;
 	for (TActorIterator<AActor> ActorIt(GetWorld()); ActorIt; ++ActorIt)
 	{
@@ -203,19 +217,26 @@ void AKumaChapterOneDirector::StartTVVideoPlayback()
 			continue;
 		}
 
-		bool bIsTargetTV = Actor->GetName().Contains(TEXT("Dummy_TVStand3"), ESearchCase::IgnoreCase);
-#if WITH_EDITOR
-		bIsTargetTV |= Actor->GetActorLabel().Equals(TEXT("Dummy_TVStand3"), ESearchCase::IgnoreCase);
-#endif
-		if (bIsTargetTV)
+		TInlineComponentArray<UStaticMeshComponent*> StaticMeshComponents(Actor);
+		for (UStaticMeshComponent* CandidateMesh : StaticMeshComponents)
 		{
-			TVMesh = Actor->FindComponentByClass<UStaticMeshComponent>();
+			const UStaticMesh* StaticMesh = CandidateMesh ? CandidateMesh->GetStaticMesh() : nullptr;
+			const bool bIsTVScreenMesh = StaticMesh && StaticMesh->GetName().Equals(TEXT("SM_TVStand_Glass"), ESearchCase::IgnoreCase);
+			if (bIsTVScreenMesh)
+			{
+				TVMesh = CandidateMesh;
+				break;
+			}
+		}
+
+		if (TVMesh)
+		{
 			break;
 		}
 	}
 	if (!TVMesh || TVMesh->GetNumMaterials() == 0)
 	{
-		UE_LOG(LogKumaChapterOne, Error, TEXT("[KumaChapterOne] Dummy_TVStand3 or its material slot was not found."));
+		UE_LOG(LogKumaChapterOne, Error, TEXT("[KumaChapterOne] TV screen mesh 'SM_TVStand_Glass' or its material slot was not found."));
 		return;
 	}
 
@@ -232,7 +253,14 @@ void AKumaChapterOneDirector::StartTVVideoPlayback()
 	ActiveTVMediaPlayer->SetLooping(false);
 	ActiveTVMediaPlayer->Close();
 	const bool bOpenRequested = ActiveTVMediaPlayer->OpenSource(MediaSource);
-	UE_LOG(LogKumaChapterOne, Log, TEXT("[KumaChapterOne] TV video requested 1 second after final butterfly. Actor=Dummy_TVStand3 Slot=0 Source=%s OpenRequested=%s"), *MediaSource->GetPathName(), bOpenRequested ? TEXT("true") : TEXT("false"));
+	if (!bOpenRequested)
+	{
+		UE_LOG(LogKumaChapterOne, Error, TEXT("[KumaChapterOne] TV video could not be opened immediately. Restoring the original material. File=%s"), *PackagedVideoPath);
+		RestoreTVOriginalMaterial();
+		return;
+	}
+
+	UE_LOG(LogKumaChapterOne, Log, TEXT("[KumaChapterOne] TV video requested 1 second after final butterfly. ScreenMesh=%s Slot=0 File=%s"), *GetNameSafe(TVMesh), *PackagedVideoPath);
 }
 
 void AKumaChapterOneDirector::RestoreTVOriginalMaterial()
@@ -240,7 +268,7 @@ void AKumaChapterOneDirector::RestoreTVOriginalMaterial()
 	if (ActiveTVMesh)
 	{
 		ActiveTVMesh->SetMaterial(0, OriginalTVMaterial);
-		UE_LOG(LogKumaChapterOne, Log, TEXT("[KumaChapterOne] Dummy_TVStand3 material restored after TV video."));
+		UE_LOG(LogKumaChapterOne, Log, TEXT("[KumaChapterOne] TV screen material restored after TV video."));
 	}
 
 	ActiveTVMesh = nullptr;
@@ -473,6 +501,14 @@ FKumaDialogueLine AKumaChapterOneDirector::MakeAutoLine(FName LineId, FName Spea
 	return Line;
 }
 
+FKumaDialogueLine AKumaChapterOneDirector::MakeInputLine(FName LineId, FName SpeakerId, const TCHAR* Text) const
+{
+	FKumaDialogueLine Line = MakeAutoLine(LineId, SpeakerId, Text);
+	Line.Options.AdvancePolicy = EKumaDialogueAdvancePolicy::WaitForInput;
+	Line.Options.bAdvanceWithSpace = true;
+	return Line;
+}
+
 UKumaDialogueSubsystem* AKumaChapterOneDirector::GetDialogueSubsystem() const
 {
 	if (UGameInstance* GameInstance = GetGameInstance())
@@ -486,60 +522,59 @@ UKumaDialogueSubsystem* AKumaChapterOneDirector::GetDialogueSubsystem() const
 TArray<FKumaDialogueLine> AKumaChapterOneDirector::BuildRoomNarration() const
 {
 	return {
-		MakeAutoLine(TEXT("CH01_ROOM_01"), KumaChapterOne::Tomas, TEXT("Birds are chirping.")),
-		MakeAutoLine(TEXT("CH01_ROOM_02"), KumaChapterOne::Tomas, TEXT("It sounds like Mother is cooking downstairs.")),
-		MakeAutoLine(TEXT("CH01_ROOM_03"), KumaChapterOne::Tomas, TEXT("A normal afternoon. Dull and repetitive."))
+		MakeAutoLine(TEXT("CH01_ROOM_01"), KumaChapterOne::Tomas, TEXT("새들이 지저귄다")),
+		MakeAutoLine(TEXT("CH01_ROOM_02"), KumaChapterOne::Tomas, TEXT("아래층에서 어머니가 요리를 하시는 것 같다.")),
+		MakeAutoLine(TEXT("CH01_ROOM_03"), KumaChapterOne::Tomas, TEXT("평범한 오후다. 지루하고, 반복적이다."))
 	};
 }
 
 TArray<FKumaDialogueLine> AKumaChapterOneDirector::BuildHankDialogue() const
 {
 	return {
-		MakeAutoLine(TEXT("CH01_HANK_01"), KumaChapterOne::Hank, TEXT("Hello? Tomas! It's Uncle Hank. How are you doing?")),
-		MakeAutoLine(TEXT("CH01_HANK_02"), KumaChapterOne::Hank, TEXT("Guess that's not quite the right question.. But I heard you've been doing better lately.")),
-		MakeAutoLine(TEXT("CH01_HANK_03"), KumaChapterOne::Hank, TEXT("Annie's sounding much better too. She's been asking me all sorts of things about military medical equipment.")),
-		MakeAutoLine(TEXT("CH01_HANK_04"), KumaChapterOne::Hank, TEXT("You know, she's had it rough since the fever.")),
-		MakeAutoLine(TEXT("CH01_HANK_05"), KumaChapterOne::Tomas, TEXT("The fever. The reason I can't move. In a rural town like this, with the war on top of it — medicine couldn't reach us in time. That was just how it was.")),
-		MakeAutoLine(TEXT("CH01_HANK_06"), KumaChapterOne::Tomas, TEXT("In the summer of 1942, when I was three years old, the fever took my father.")),
-		MakeAutoLine(TEXT("CH01_HANK_07"), KumaChapterOne::Tomas, TEXT("Then in the fall of that same year, it came for me. I was lucky enough to survive. But after that, I couldn't move anything.")),
-		MakeAutoLine(TEXT("CH01_HANK_08"), KumaChapterOne::Hank, TEXT("Is the answering machine working alright? Can't check from out here.")),
-		MakeAutoLine(TEXT("CH01_HANK_09"), KumaChapterOne::Hank, TEXT("Your old uncle is working on a new route. Asia's definitely the land of opportunity after the war.")),
-		MakeAutoLine(TEXT("CH01_HANK_10"), KumaChapterOne::Hank, TEXT("Once this route is up and running, there'll be a massive flow of cargo, and every merchant in the world will know my name.")),
-		MakeAutoLine(TEXT("CH01_HANK_11"), KumaChapterOne::Hank, TEXT("I've got workers lined up to blast a tunnel through a mountain near the docks. The bedrock's solid, but enough dynamite should do the trick.")),
-		MakeAutoLine(TEXT("CH01_HANK_12"), KumaChapterOne::Hank, TEXT("Oops — got carried away again.")),
-		MakeAutoLine(TEXT("CH01_HANK_13"), KumaChapterOne::Hank, TEXT("Anyway, once this deal's sorted, I'm thinking of coming back home.")),
-		MakeAutoLine(TEXT("CH01_HANK_14"), KumaChapterOne::Hank, TEXT("I'll have enough money to take care of you and Annie for the rest of your lives.")),
-		MakeAutoLine(TEXT("CH01_HANK_15"), KumaChapterOne::Hank, TEXT("Alright, back to work. Always rooting for you, Tomas. Take care."))
+		MakeInputLine(TEXT("CH01_HANK_01"), KumaChapterOne::Hank, TEXT("여보세요? 토마스! 행크 삼촌이야 잘 지내니?")),
+		MakeInputLine(TEXT("CH01_HANK_02"), KumaChapterOne::Hank, TEXT("잘 지낸다고 할 수는 없으려나.. 그래도 요즘은 건강하다고 하던데")),
+		MakeInputLine(TEXT("CH01_HANK_03"), KumaChapterOne::Hank, TEXT("애니도 목소리가 많이 좋아졌어 나한테 군용 의료기기에 대해 이것저것 물어보더라고")),
+		MakeInputLine(TEXT("CH01_HANK_04"), KumaChapterOne::Hank, TEXT("너도 알다시피 그.. 열병 이후 많이 힘들어 했었잖아")),
+		MakeInputLine(TEXT("CH01_HANK_05"), KumaChapterOne::Tomas, TEXT("열병, 내가 움직일 수 없는 이유이기도 하다. 이런 시골마을, 그리고 전쟁까지 겹쳤었으니 약이 제대로 도달할 수 없는건 당연했다.")),
+		MakeInputLine(TEXT("CH01_HANK_06"), KumaChapterOne::Tomas, TEXT("1942년 내가 세살이던 그 여름 열병은 아버지를 죽였다.")),
+		MakeInputLine(TEXT("CH01_HANK_07"), KumaChapterOne::Tomas, TEXT("그리고 같은해 가을, 열병은 나한테 찾아왔다. 운이 좋게도 살아남았지만, 그 이후로 난 아무것도 움직일 수 없었다.")),
+		MakeInputLine(TEXT("CH01_HANK_08"), KumaChapterOne::Hank, TEXT("자동응답기는 잘 작동하고 있니? 여기선 확인할수가 없네")),
+		MakeInputLine(TEXT("CH01_HANK_09"), KumaChapterOne::Hank, TEXT("이 삼촌은 새로운 루트를 구상중이야. 전쟁 이후 확실히 기회의 땅은 아시아가 맞았어")),
+		MakeInputLine(TEXT("CH01_HANK_10"), KumaChapterOne::Hank, TEXT("이번 루트가 완성되면 어마어마한 물류 행렬이 이어질거고, 전 세계의 장사꾼은 내 이름을 알게 될테지")),
+		MakeInputLine(TEXT("CH01_HANK_11"), KumaChapterOne::Hank, TEXT("부두 근처 산을 뚫어 터널을 만들려고 인부를 모아놨어, 암반이 꽤 단단하긴 하지만 충분한 다이너마이트만 있으면 문제될건 없을거야")),
+		MakeInputLine(TEXT("CH01_HANK_12"), KumaChapterOne::Hank, TEXT("아차차 또 신나서 떠들어 버렸네.")),
+		MakeInputLine(TEXT("CH01_HANK_13"), KumaChapterOne::Hank, TEXT("아무튼 이번 건 만 잘 해결되면 다시 집으로 돌아갈 생각이야")),
+		MakeInputLine(TEXT("CH01_HANK_14"), KumaChapterOne::Hank, TEXT("애니랑 너 정도는 평생 도와줄 수 있을 돈이 생길거거든")),
+		MakeInputLine(TEXT("CH01_HANK_15"), KumaChapterOne::Hank, TEXT("다시 일하러 가야겠네 항상 응원한다 토마스. 잘 지내렴"))
 	};
 }
 
 TArray<FKumaDialogueLine> AKumaChapterOneDirector::BuildMotherEnterDialogue() const
 {
 	return {
-		MakeAutoLine(TEXT("CH01_MOTHER_ENTER_01"), KumaChapterOne::Tomas, TEXT("My mother. Annie Caldwell."))
+		MakeAutoLine(TEXT("CH01_MOTHER_ENTER_01"), KumaChapterOne::Tomas, TEXT("나의 어머니다. 애니 칼드웰"))
 	};
 }
 
 TArray<FKumaDialogueLine> AKumaChapterOneDirector::BuildMotherConversation() const
 {
 	return {
-		MakeAutoLine(TEXT("CH01_MOTHER_01"), KumaChapterOne::Tomas, TEXT("My mother. Annie Caldwell.")),
-		MakeAutoLine(TEXT("CH01_MOTHER_02"), KumaChapterOne::Annie, TEXT("Oh sweetie, are you awake? Are you feeling alright?")),
-		MakeAutoLine(TEXT("CH01_MOTHER_03"), KumaChapterOne::Annie, TEXT("I'm thinking of going to church today.")),
-		MakeAutoLine(TEXT("CH01_MOTHER_04"), KumaChapterOne::Annie, TEXT("I baked some cookies for Father Joseph.")),
-		MakeAutoLine(TEXT("CH01_MOTHER_05"), KumaChapterOne::Tomas, TEXT("She's talking about Father Joseph. He's a good man. He came every Wednesday to teach me English, since I couldn't go to school.")),
-		MakeAutoLine(TEXT("CH01_MOTHER_06"), KumaChapterOne::Tomas, TEXT("Not that I believe in God. If there is one, He clearly has a grudge against our family.")),
-		MakeAutoLine(TEXT("CH01_MOTHER_07"), KumaChapterOne::Annie, TEXT("I'll leave the light on, sweetie. I'll be back before sundown — don't you worry."))
+		MakeInputLine(TEXT("CH01_MOTHER_02"), KumaChapterOne::Annie, TEXT("오 아가 일어났니? 어디 아프진 않지?")),
+		MakeInputLine(TEXT("CH01_MOTHER_03"), KumaChapterOne::Annie, TEXT("오늘은 교회에 가보려고 해")),
+		MakeInputLine(TEXT("CH01_MOTHER_04"), KumaChapterOne::Annie, TEXT("신부님에게 드릴 쿠키도 구웠단다")),
+		MakeInputLine(TEXT("CH01_MOTHER_05"), KumaChapterOne::Tomas, TEXT("조셉 신부님 이야기다. 신부님은 좋은 사람이다. 학교에 갈 수 없는 나를 위해 수요일마다 영어를 가르쳐주셨다.")),
+		MakeInputLine(TEXT("CH01_MOTHER_06"), KumaChapterOne::Tomas, TEXT("그렇다고 신을 믿진 않는다. 신이 있다면 우리 가족을 싫어하는게 분명할거다.")),
+		MakeInputLine(TEXT("CH01_MOTHER_07"), KumaChapterOne::Annie, TEXT("불은 켜둘게 아가 해가 지기 전에 돌아올거니 너무 걱정하지 마렴"))
 	};
 }
 
 TArray<FKumaDialogueLine> AKumaChapterOneDirector::BuildMotherExitDialogue() const
 {
 	return {
-		MakeAutoLine(TEXT("CH01_EXIT_01"), KumaChapterOne::Tomas, TEXT("Alone again.")),
-		MakeAutoLine(TEXT("CH01_EXIT_02"), KumaChapterOne::Tomas, TEXT("It's natural for any countryside to have little entertainment. For me, there's even less.")),
-		MakeAutoLine(TEXT("CH01_EXIT_03"), KumaChapterOne::Tomas, TEXT("This is the 'staring' game I've played hundreds of times.")),
-		MakeAutoLine(TEXT("CH01_EXIT_04"), KumaChapterOne::Tomas, TEXT("I move my eyes to trace anything that moves. Something no one else would ever do for fun. For me, it was exercise, a game, and work all at once."))
+		MakeInputLine(TEXT("CH01_EXIT_01"), KumaChapterOne::Tomas, TEXT("다시 혼자다.")),
+		MakeInputLine(TEXT("CH01_EXIT_02"), KumaChapterOne::Tomas, TEXT("어느 시골이던 오락거리가 많지 않은건 당연하지만, 나에게는 더더욱 오락거리가 없다.")),
+		MakeInputLine(TEXT("CH01_EXIT_03"), KumaChapterOne::Tomas, TEXT("이건 내가 수십번도 더한 '쳐다보기' 게임이다.")),
+		MakeInputLine(TEXT("CH01_EXIT_04"), KumaChapterOne::Tomas, TEXT("눈을 움직여 뭐라도 찾아본다. 먼지, 햇빛 운 좋으면 작은 새나 다람쥐까지"))
 	};
 }
 
@@ -712,14 +747,14 @@ void AKumaChapterOneDirector::HandleButterflyFound()
 	if (ButterflyMoveIndex == 0)
 	{
 		TArray<FKumaDialogueLine> Lines;
-		Lines.Add(MakeAutoLine(TEXT("MG0_01"), KumaChapterOne::Tomas, TEXT("There you are, butterfly.")));
-		Lines.Add(MakeAutoLine(TEXT("MG0_02"), KumaChapterOne::Tomas, TEXT("Where are you off to this time?")));
+		Lines.Add(MakeAutoLine(TEXT("MG0_01"), KumaChapterOne::Tomas, TEXT("여기 있구나 나비야.")));
+		Lines.Add(MakeAutoLine(TEXT("MG0_02"), KumaChapterOne::Tomas, TEXT("이번엔 어디로 가니?")));
 		PlayDialogue(KumaChapterOne::MiniGameFirstFound, Lines);
 	}
 	else if (ButterflyMoveIndex == 1)
 	{
 		TArray<FKumaDialogueLine> Lines;
-		Lines.Add(MakeAutoLine(TEXT("MG0_03"), KumaChapterOne::Tomas, TEXT("That's not the sun.")));
+		Lines.Add(MakeAutoLine(TEXT("MG0_03"), KumaChapterOne::Tomas, TEXT("거긴 태양이 아닌데")));
 		PlayDialogue(KumaChapterOne::MiniGameSecondFound, Lines);
 	}
 	else
@@ -746,9 +781,9 @@ void AKumaChapterOneDirector::HandleTVSequenceFinished()
 {
 	if (TVSequencePlayer) TVSequencePlayer->OnFinished.RemoveDynamic(this, &AKumaChapterOneDirector::HandleTVSequenceFinished);
 	TArray<FKumaDialogueLine> Lines;
-	Lines.Add(MakeAutoLine(TEXT("MG0_04"), KumaChapterOne::Tomas, TEXT("Whoa! Is it broken?")));
-	Lines.Add(MakeAutoLine(TEXT("MG0_05"), KumaChapterOne::Tomas, TEXT("My eyes are sore. That's enough for today.")));
-	Lines.Add(MakeAutoLine(TEXT("MG0_06"), KumaChapterOne::Tomas, TEXT("When there's nothing else to do, I sleep. If I stay awake any longer, even existing starts to feel like torment.")));
+	Lines.Add(MakeAutoLine(TEXT("MG0_04"), KumaChapterOne::Tomas, TEXT("깜짝이야! 고장난건가?")));
+	Lines.Add(MakeInputLine(TEXT("MG0_05"), KumaChapterOne::Tomas, TEXT("눈이 뻐근하다. 오늘은 여기까지 해야겠다.")));
+	Lines.Add(MakeInputLine(TEXT("MG0_06"), KumaChapterOne::Tomas, TEXT("이렇게 달리 할 일이 없으면, 자야한다. 더 있으면 깨어있는 것 자체가 고통스러워진다.")));
 	if (MiniGame0Widget) MiniGame0Widget->EndMiniGame();
 	PlayDialogue(KumaChapterOne::MiniGameEnd, Lines);
 }

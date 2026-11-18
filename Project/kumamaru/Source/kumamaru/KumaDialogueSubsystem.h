@@ -8,6 +8,7 @@
 
 class UKumaDialogueTypingComponent;
 class UUserWidget;
+class FKumaDialogueInputPreprocessor;
 
 UENUM(BlueprintType)
 enum class EKumaDialogueAdvancePolicy : uint8
@@ -29,13 +30,17 @@ struct FKumaDialogueOptions
 	EKumaDialogueAdvancePolicy AdvancePolicy = EKumaDialogueAdvancePolicy::WaitForInput;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Dialogue", meta = (ClampMin = "0.0"))
-	float AutoAdvanceDelay = 1.f;
+	float AutoAdvanceDelay = 2.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Dialogue", meta = (ClampMin = "0.0"))
-	float AutoCloseDelay = 1.f;
+	float AutoCloseDelay = 2.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Dialogue")
 	bool bAllowSkipTyping = true;
+
+	/** Allows the dialogue subsystem to advance this line when Space Bar is pressed. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Dialogue")
+	bool bAdvanceWithSpace = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Dialogue")
 	bool bCloseWhenFinished = true;
@@ -135,9 +140,14 @@ protected:
 	virtual void Deinitialize() override;
 
 private:
+	friend class FKumaDialogueInputPreprocessor;
+
 	bool StartLine(int32 LineIndex);
 	bool AdvanceAfterLineCompleted();
 	void FinishDialogueSequence(bool bCloseWidget);
+	void RegisterDialogueInputPreprocessor();
+	void UnregisterDialogueInputPreprocessor();
+	bool HandleSpaceBarPressed();
 	void ClearAutoAdvanceTimer();
 	void CancelTyping();
 	void ScheduleAutoAdvance(float DelaySeconds);
