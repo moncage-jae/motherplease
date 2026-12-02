@@ -2,7 +2,8 @@
 
 #include "KumaStartScreenWidget.h"
 
-#include "../KumaGameInstance.h"
+#include "Subsystem/MPGameProgressSubsystem.h"
+#include "Engine/GameInstance.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -37,13 +38,11 @@ FKumaStartChapterCardData::FKumaStartChapterCardData()
 	, ChapterNumberText(FText::GetEmpty())
 	, ChapterName(NSLOCTEXT("KumaStartScreen", "DefaultChapterName", "Chapter"))
 	, bCleared(false)
-	, ChapterLevelName(NAME_None)
 {
 }
 
 UKumaStartScreenWidget::UKumaStartScreenWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
-	, GameplayLevelName(TEXT("C_Test"))
 	, bOpenChapterLevelOnCardClick(false)
 	, bAutoplayBackgroundMedia(true)
 	, LogoSpriteFrameInterval(0.12f)
@@ -65,6 +64,8 @@ UKumaStartScreenWidget::UKumaStartScreenWidget(const FObjectInitializer& ObjectI
 {
 	LanguageOptions.Add(TEXT("english"));
 	LanguageOptions.Add(TEXT("한국어"));
+	LanguageCultures.Add(TEXT("english"), TEXT("en"));
+	LanguageCultures.Add(TEXT("한국어"), TEXT("ko"));
 
 	for (int32 Index = 0; Index < 5; ++Index)
 	{
@@ -470,14 +471,10 @@ void UKumaStartScreenWidget::ShowSaveResetWarningPopup()
 
 void UKumaStartScreenWidget::OpenGameplayLevel()
 {
-	if (GameplayLevelName.IsNone())
+	if (UMPGameProgressSubsystem* Progress = UGameInstance::GetSubsystem<UMPGameProgressSubsystem>(GetGameInstance()))
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[KumaStartScreen] GameplayLevelName is empty."));
-		ClosePopup();
-		return;
+		Progress->StartGame();
 	}
-
-	UGameplayStatics::OpenLevel(this, GameplayLevelName);
 }
 
 void UKumaStartScreenWidget::OpenChapterLevelIfAllowed(int32 ChapterIndex)
@@ -487,13 +484,20 @@ void UKumaStartScreenWidget::OpenChapterLevelIfAllowed(int32 ChapterIndex)
 		return;
 	}
 
-	const FName ChapterLevelName = ChapterCards[ChapterIndex].ChapterLevelName;
-	if (ChapterLevelName.IsNone())
+	if (UMPGameProgressSubsystem* Progress = UGameInstance::GetSubsystem<UMPGameProgressSubsystem>(GetGameInstance()))
 	{
-		return;
+		Progress->StartChapterAt(ChapterIndex);		//카드 번호 = MP GameFlowData의 챕터 순서
 	}
+}
 
-	UGameplayStatics::OpenLevel(this, ChapterLevelName);
+void UKumaStartScreenWidget::ApplyLanguage()
+{
+	UMPGameProgressSubsystem* Progress = UGameInstance::GetSubsystem<UMPGameProgressSubsystem>(GetGameInstance());
+	if (const FString* Culture = LanguageCultures.Find(CurrentLanguage); Culture && Progress)
+	{
+		Progress->SetLanguage(*Culture);
+	}
+	OnKumaStartScreenLanguageChanged(CurrentLanguage);
 }
 
 void UKumaStartScreenWidget::ApplyBrightness(float InNormalizedBrightness)
@@ -661,7 +665,7 @@ void UKumaStartScreenWidget::HandleOptionResetClicked()
 	RefreshOptionControls();
 	ApplySoundVolume(SoundValue / 100.0f);
 	ApplyBrightness(BrightnessValue / 100.0f);
-	OnKumaStartScreenLanguageChanged(CurrentLanguage);
+	ApplyLanguage();
 }
 
 void UKumaStartScreenWidget::HandleSaveResetRequestedClicked()
@@ -703,7 +707,7 @@ void UKumaStartScreenWidget::HandleLanguageChanged(FString SelectedItem, ESelect
 	}
 
 	CurrentLanguage = SelectedItem;
-	OnKumaStartScreenLanguageChanged(CurrentLanguage);
+	ApplyLanguage();
 }
 
 void UKumaStartScreenWidget::HandleBackgroundMediaEnded()

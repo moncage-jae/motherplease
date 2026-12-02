@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "TimerManager.h"
-#include "../Subsystem/MPFlowTypes.h"
+#include "Subsystem/MPFlowTypes.h"
 #include "MPDialogueWidget.generated.h"
 
 class UBorder;
@@ -23,10 +23,10 @@ protected:
 
 public:
 
-    UPROPERTY(Transient, meta = (BindWidget))
-    TObjectPtr<UBorder> DialoguePannel;
+    UPROPERTY(meta = (BindWidgetOptional))
+    TObjectPtr<UBorder> DialoguePanel;
 
-    UPROPERTY(meta = (BindWidget))
+    UPROPERTY(meta = (BindWidgetOptional))
     TObjectPtr<UVerticalBox> VerticalBox;
 
     UPROPERTY(meta = (BindWidget))
@@ -41,6 +41,7 @@ private:
     FText FullDialogueText;
     FString FullDialogueString;
     int32 VisibleCharacterCount = 0;
+    UPROPERTY(EditAnywhere, Category = "Dialogue", meta = (ClampMin = "0.001", Units = "s"))
     float CharacterInterval = 0.1f;
     bool bIsTypingFinished = false;
 

@@ -1,6 +1,6 @@
 ﻿#include "MPPlayerController.h"
-#include "../Input/MPInputContextSubsystem.h"
-#include "../Subsystem/MPDialogueSubsystem.h"
+#include "Input/MPInputContextSubsystem.h"
+#include "Subsystem/MPDialogueSubsystem.h"
 #include "EnhancedInputComponent.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"

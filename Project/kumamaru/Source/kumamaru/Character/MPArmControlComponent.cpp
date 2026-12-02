@@ -2,7 +2,7 @@
 
 
 #include "MPArmControlComponent.h"
-#include "../MPAnimInstance.h"
+#include "MPAnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/Actor.h"
 #include "Engine/World.h"

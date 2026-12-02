@@ -2,10 +2,64 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/GameInstanceSubsystem.h"
+#include "MPFlowTypes.h"
 #include "MPGameProgressSubsystem.generated.h"
+
+class UMPGameFlowData;
+class UMPChapterData;
 
 UCLASS()
 class KUMAMARU_API UMPGameProgressSubsystem : public UGameInstanceSubsystem
 {
     GENERATED_BODY()
+
+public:
+    virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+    virtual void Deinitialize() override;
+
+    UFUNCTION(BlueprintCallable, Category = "Game Progress")
+    void StartGame();                           //첫 챕터부터
+
+    UFUNCTION(BlueprintCallable, Category = "Game Progress")
+    void StartChapterAt(int32 Index);           //Index 챕터의 맵을 열고, 로드가 끝나면 챕터 시작
+
+    UFUNCTION(BlueprintCallable, Category = "Game Progress")
+    bool ContinueGame();                        //저장된 지점에서 이어하기. 저장이 없으면 false
+
+    UFUNCTION(BlueprintPure, Category = "Game Progress")
+    bool HasSaveGame() const;
+
+    UFUNCTION(BlueprintCallable, Category = "Game Progress")
+    void SetFlag(FName Flag) { Flags.Add(Flag); }      //다음 체크포인트 때 함께 저장
+
+    UFUNCTION(BlueprintPure, Category = "Game Progress")
+    bool HasFlag(FName Flag) const { return Flags.Contains(Flag); }
+
+    UFUNCTION(BlueprintCallable, Category = "Game Progress")
+    bool SetLanguage(const FString& Culture);   //"ko", "en". 패키징 빌드에서는 저장되고 다음 실행 때 엔진이 다시 적용
+
+    UFUNCTION(BlueprintPure, Category = "Game Progress")
+    int32 GetCurrentChapterIndex() const { return CurrentChapterIndex; }
+
+private:
+    UPROPERTY(Transient)
+    TObjectPtr<const UMPGameFlowData> GameFlowData = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UMPChapterData> CurrentChapterData = nullptr;    //실행 중 GC 방지
+
+    int32 CurrentChapterIndex = INDEX_NONE;
+    int32 PendingChapterIndex = INDEX_NONE;     //맵 로드가 끝나면 시작할 챕터
+    FName PendingStartStepID;                   //맵 로드가 끝나면 이 스텝부터 시작
+    TSet<FName> Flags;
+
+    const UMPGameFlowData* LoadGameFlowData();
+    bool OpenChapter(int32 Index, FName StartStepID);
+    void SaveProgress(FName StepID);
+    void HandlePostLoadMap(UWorld* LoadedWorld);
+    void StartPendingChapter(TWeakObjectPtr<UWorld> WeakWorld, int32 Index, FName StartStepID);
+
+    UFUNCTION()
+    void HandleCheckpointReached(UMPChapterData* ChapterData, FName StepID);
+    void HandleChapterFinished(EMPFinishResult Result, int32 Index);
 };

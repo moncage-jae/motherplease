@@ -3,15 +3,13 @@
 
 #include "AMPPlayerCharacter.h"
 #include "ArmControlComponent.h"
-#include "KumaInputRouterComponent.h"
-#include "Engine/LocalPlayer.h"
+#include "Input/MPInputContextSubsystem.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "GameFramework/Controller.h"
 #include "EnhancedInputComponent.h"
-#include "EnhancedInputSubsystems.h"
 #include "InputActionValue.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
@@ -60,8 +58,6 @@ AAMPPlayerCharacter::AAMPPlayerCharacter()
 	// Drives the TwoBoneIK arm targets (HandTargetLocation / JointTargetLocation) pushed to the AnimInstance
 	ArmControl = CreateDefaultSubobject<UArmControlComponent>(TEXT("ArmControl"));
 
-	InputRouter = CreateDefaultSubobject<UKumaInputRouterComponent>(TEXT("InputRouter"));
-
 	static ConstructorHelpers::FObjectFinder<UInputMappingContext> DefaultContextFinder(TEXT("/Game/ThirdPerson/Input/IMC_Default.IMC_Default"));
 	static ConstructorHelpers::FObjectFinder<UInputAction> JumpActionFinder(TEXT("/Game/ThirdPerson/Input/Actions/IA_Jump.IA_Jump"));
 	static ConstructorHelpers::FObjectFinder<UInputAction> MoveActionFinder(TEXT("/Game/ThirdPerson/Input/Actions/IA_Move.IA_Move"));
@@ -84,12 +80,6 @@ void AAMPPlayerCharacter::BeginPlay()
 		LevelStartCameraLocation = FollowCamera->GetComponentLocation();
 		bHasLevelStartCameraLocation = true;
 	}
-
-	if (InputRouter && ArmControl)
-	{
-		InputRouter->SetDefaultInputReceiver(ArmControl);
-	}
-	
 }
 
 // Called every frame
@@ -104,12 +94,12 @@ void AAMPPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
 	UE_LOG(LogTemplateCharacter, Log, TEXT("[MPInput] Setup pawn=%s controller=%s mapping=%s input=%s"), *GetName(), *GetNameSafe(GetController()), *GetNameSafe(DefaultMappingContext), *GetNameSafe(PlayerInputComponent));
-// Add Input Mapping Context
-	if (APlayerController* PlayerController = Cast<APlayerController>(GetController()))
+	if (UWorld* World = GetWorld())
 	{
-		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PlayerController->GetLocalPlayer()))
+		if (UMPInputContextSubsystem* InputContext = World->GetSubsystem<UMPInputContextSubsystem>())
 		{
-			Subsystem->AddMappingContext(DefaultMappingContext, 0);
+			InputContext->PopContext(this);		//다시 빙의될 때 중복 Push 방지
+			InputContext->PushContext(this, DefaultMappingContext, 0, false);
 		}
 	}
 	
@@ -130,9 +120,19 @@ void AAMPPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 			EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Triggered, this, &AAMPPlayerCharacter::Move);
 		}
 	}
+}
 
-	PlayerInputComponent->BindAxis(TEXT("MP_LookYaw"), this, &AAMPPlayerCharacter::HandleMiniGameLookYaw);
-	PlayerInputComponent->BindAxis(TEXT("MP_LookPitch"), this, &AAMPPlayerCharacter::HandleMiniGameLookPitch);
+void AAMPPlayerCharacter::UnPossessed()
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (UMPInputContextSubsystem* InputContext = World->GetSubsystem<UMPInputContextSubsystem>())
+		{
+			InputContext->PopContext(this);
+		}
+	}
+
+	Super::UnPossessed();
 }
 
 	void AAMPPlayerCharacter::Move(const FInputActionValue& Value)
@@ -169,28 +169,6 @@ void AAMPPlayerCharacter::Look(const FInputActionValue& Value)
 		AddControllerYawInput(LookAxisVector.X);
 		AddControllerPitchInput(LookAxisVector.Y);
 	}
-}
-
-void AAMPPlayerCharacter::HandleMiniGameLookYaw(float Value)
-{
-	static bool bLoggedYaw = false;
-	if (!FMath::IsNearlyZero(Value) && !bLoggedYaw)
-	{
-		bLoggedYaw = true;
-		UE_LOG(LogTemplateCharacter, Log, TEXT("[MPInput] MP_LookYaw received. Pawn=%s Value=%f"), *GetName(), Value);
-	}
-	AddControllerYawInput(Value);
-}
-
-void AAMPPlayerCharacter::HandleMiniGameLookPitch(float Value)
-{
-	static bool bLoggedPitch = false;
-	if (!FMath::IsNearlyZero(Value) && !bLoggedPitch)
-	{
-		bLoggedPitch = true;
-		UE_LOG(LogTemplateCharacter, Log, TEXT("[MPInput] MP_LookPitch received. Pawn=%s Value=%f"), *GetName(), Value);
-	}
-	AddControllerPitchInput(-Value);
 }
 
 void AAMPPlayerCharacter::SetMiniGameLookCameraEnabled(bool bEnabled)

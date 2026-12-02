@@ -5,6 +5,8 @@
 #include "MPAnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 
 // Sets default values for this component's properties
 UArmControlComponent::UArmControlComponent()
@@ -58,6 +60,19 @@ void UArmControlComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
+	if (bArmInputEnabled)
+	{
+		const APawn* OwnerPawn = Cast<APawn>(GetOwner());
+		if (const APlayerController* PC = OwnerPawn ? Cast<APlayerController>(OwnerPawn->GetController()) : nullptr)
+		{
+			//예전 KumaInputRouter와 같은 키 (IMC와 상관없이 키 상태를 직접 읽음)
+			const FVector2D Direction(
+				(float)PC->IsInputKeyDown(EKeys::Right) - (float)PC->IsInputKeyDown(EKeys::Left),
+				(float)PC->IsInputKeyDown(EKeys::Up) - (float)PC->IsInputKeyDown(EKeys::Down));
+			ApplyDirectionInput(Direction, DeltaTime);
+		}
+	}
+
 	// ...
 	if (!SkeletalMesh)
 	{
@@ -94,7 +109,7 @@ void UArmControlComponent::ResetHandTarget()
 	PrevThetaLower = FMath::Atan2(HandTargetLocation.Y - PrevElbowPos.Y, HandTargetLocation.X - PrevElbowPos.X);
 }
 
-void UArmControlComponent::HandleKumaDirectionInput_Implementation(FVector2D DirectionValue, float DeltaTime)
+void UArmControlComponent::ApplyDirectionInput(FVector2D DirectionValue, float DeltaTime)
 {
 	if (!bArmInputEnabled || DirectionValue.IsNearlyZero())
 	{

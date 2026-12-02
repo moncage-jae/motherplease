@@ -25,6 +25,8 @@ public class kumamaru : ModuleRules
 			"DeveloperSettings"
 		});
 
+		PublicIncludePaths.Add(ModuleDirectory);	//"Data/...", "Input/..."처럼 모듈 기준 경로로 include
+
 		PrivateDependencyModuleNames.AddRange(new string[] { });
 
 		// Uncomment if you are using Slate UI

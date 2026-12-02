@@ -1,7 +1,7 @@
 ﻿#include "MPCharacter.h"
 #include "MPArmControlComponent.h"
 #include "MPLookControlComponent.h"
-#include "../Input/MPInputContextSubsystem.h"
+#include "Input/MPInputContextSubsystem.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"

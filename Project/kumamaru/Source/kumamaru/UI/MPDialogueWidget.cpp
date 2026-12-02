@@ -1,5 +1,5 @@
 ﻿#include "MPDialogueWidget.h"
-#include "../Subsystem/MPDialogueSubsystem.h"
+#include "Subsystem/MPDialogueSubsystem.h"
 #include "Components/TextBlock.h"
 #include "Engine/World.h"
 
@@ -30,6 +30,19 @@ void UMPDialogueWidget::NativeConstruct()
     Subsystem->OnLineStarted.AddUniqueDynamic(this, &UMPDialogueWidget::HandleLineStarted);
     Subsystem->OnBlockFinished.AddUniqueDynamic(this, &UMPDialogueWidget::HandleBlockFinished);
     Subsystem->OnRevealAllRequested.AddUniqueDynamic(this, &UMPDialogueWidget::HandleRevealAllRequested);
+
+    //대사 도중에 생성된 경우 현재 줄을 바로 표시
+    FText Speaker, Text;
+    int32 LineIndex = INDEX_NONE;
+    bool bDisplayed = false;
+    if (Subsystem->GetCurrentLineView(Speaker, Text, LineIndex, bDisplayed))
+    {
+        HandleLineStarted(Speaker, Text, LineIndex);
+        if (bDisplayed)
+        {
+            FinishTyping();     //이미 표시 완료된 줄이면 타이핑 없이 전체 표시
+        }
+    }
 }
 
 void UMPDialogueWidget::NativeDestruct()
@@ -124,7 +137,7 @@ void UMPDialogueWidget::HandleLineStarted(FText SpeakerName, FText DialogueText,
         return;
     }
 
-    SetVisibility(ESlateVisibility::Visible);
+    SetVisibility(ESlateVisibility::HitTestInvisible);     //클릭을 가로채지 않게
 
     World->GetTimerManager().SetTimer(
         TypingTimerHandle,
@@ -148,20 +161,10 @@ void UMPDialogueWidget::HandleRevealAllRequested(int32 LineIndex)
 
 void UMPDialogueWidget::HandleBlockFinished(FName BlockID, EMPFinishResult Result)
 {
-    UWorld* World = GetWorld();
-    if (!IsValid(World))
+    if (UWorld* World = GetWorld())
     {
-        return;
+        World->GetTimerManager().ClearTimer(TypingTimerHandle);
     }
 
-    if (UMPDialogueSubsystem* Subsystem = World->GetSubsystem<UMPDialogueSubsystem>())
-    {
-        if (Subsystem->IsDialoguePlaying())
-        {
-            return;
-        }
-    }
-
-    World->GetTimerManager().ClearTimer(TypingTimerHandle);
     SetVisibility(ESlateVisibility::Collapsed);
 }

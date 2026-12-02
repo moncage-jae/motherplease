@@ -4,14 +4,13 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
-#include "KumaInputReceiver.h"
 #include "ArmControlComponent.generated.h"
 
 class USkeletalMeshComponent;
 class UArmAnimInstance;
 
 UCLASS( ClassGroup=(Custom), meta=(BlueprintSpawnableComponent) )
-class KUMAMARU_API UArmControlComponent : public UActorComponent, public IKumaInputReceiver
+class KUMAMARU_API UArmControlComponent : public UActorComponent
 {
 	GENERATED_BODY()
 
@@ -41,8 +40,6 @@ protected:
 public:	
 	// Called every frame
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
-
-	virtual void HandleKumaDirectionInput_Implementation(FVector2D DirectionValue, float DeltaTime) override;
 
 	/** Name of the upper arm bone (shoulder). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Arm IK|Input")
@@ -119,6 +116,8 @@ protected:
 	FVector2D PrevElbowPos = FVector2D::ZeroVector;
 
 private:
+	void ApplyDirectionInput(FVector2D DirectionValue, float DeltaTime);   //방향키 → 손 목표 이동
+
 	/** Keeps the hand target on the shoulder's Z plane and clamps its distance to L1 + L2. */
 	void ClampHandTargetToReach();
 

@@ -51,9 +51,6 @@ struct FKumaStartChapterCardData
 	bool bCleared;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Chapter")
-	FName ChapterLevelName;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Chapter")
 	FSlateBrush CardBackgroundBrush;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Chapter")
@@ -246,9 +243,6 @@ protected:
 
 private:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Flow", meta = (AllowPrivateAccess = "true"))
-	FName GameplayLevelName;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Flow", meta = (AllowPrivateAccess = "true"))
 	bool bOpenChapterLevelOnCardClick;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Media", meta = (AllowPrivateAccess = "true"))
@@ -321,6 +315,9 @@ private:
 	TArray<FString> LanguageOptions;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Option", meta = (AllowPrivateAccess = "true"))
+	TMap<FString, FString> LanguageCultures;    //콤보박스 표시 이름 → 컬처 ("english" → "en")
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Option", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USoundMix> MasterSoundMix;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Option", meta = (AllowPrivateAccess = "true"))
@@ -354,6 +351,7 @@ private:
 	void ShowSaveResetWarningPopup();
 	void OpenGameplayLevel();
 	void OpenChapterLevelIfAllowed(int32 ChapterIndex);
+	void ApplyLanguage();                       //CurrentLanguage를 MP에 전달 + BP 이벤트
 	void ApplyBrightness(float InNormalizedBrightness);
 	void ApplySoundVolume(float InNormalizedVolume);
 	void StartBackgroundMedia();

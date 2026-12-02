@@ -1,8 +1,15 @@
 ﻿#include "MPDialogueSubsystem.h"
-#include "../Input/MPInputContextSubsystem.h"
-#include "../Input/MPInputSettings.h"
+#include "Input/MPInputContextSubsystem.h"
+#include "Input/MPInputSettings.h"
 #include "InputMappingContext.h"
+#include "Data/MPSpeakerData.h"
+#include "Subsystem/MPGameSettings.h"
 #include "Engine/World.h"
+#include "Components/AudioComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
+#include "UI/MPDialogueWidget.h"
+#include "GameFramework/PlayerController.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMPDialogue, Log, All);
 
@@ -44,6 +51,12 @@ void UMPDialogueSubsystem::AdvanceDialogue()
 		return;
 	}
 
+	if (Line->AdvanceMode == EMPDialogueAdvanceMode::Auto)
+	{
+		RequestRevealAll();		//타이핑 중일 때만 전체 표시. 이미 표시됐으면 RequestRevealAll이 무시하고 타이머대로 진행
+		return;
+	}
+
 	if (Line->AdvanceMode != EMPDialogueAdvanceMode::WaitForInput)
 	{
 		UE_LOG(LogMPDialogue, Verbose, TEXT("입력 무시 - WaitForInput 줄이 아님 (LineIndex: %d)"), CurrentLineIndex);
@@ -57,6 +70,31 @@ void UMPDialogueSubsystem::AdvanceDialogue()
 	}
 
 	GoToNextLine();				//표시 완료 → 다음 줄
+}
+
+void UMPDialogueSubsystem::ReceiveSignal(FName Signal)
+{
+	const FMPDialogueLine* Line = bIsPlaying ? GetCurrentLine() : nullptr;
+	if (!Line || Line->AdvanceMode != EMPDialogueAdvanceMode::WaitForEvent || Line->EventSignal != Signal)
+	{
+		return;
+	}
+
+	if (!bLineDisplayed)
+	{
+		bEventSignalReceived = true;		//타이핑이 끝나면 NotifyLineDisplayed에서 넘어감
+		return;
+	}
+
+	GoToNextLine();
+}
+
+void UMPDialogueSubsystem::StopDialogue()
+{
+	if (bIsPlaying)
+	{
+		FinishBlock(EMPFinishResult::Skipped);		//IMC Pop, 위젯 숨김까지 기존 종료 경로 그대로
+	}
 }
 
 void UMPDialogueSubsystem::RequestRevealAll()
@@ -133,6 +171,8 @@ bool UMPDialogueSubsystem::PlayDialogueBlock(FName BlockID, FMPOnExecutionFinish
 		return false;
 	}
 
+	EnsureDialogueWidget();		//재생 상태가 되기 전에 만들어야 위젯이 첫 줄을 두 번 받지 않음
+
 	CurrentBlockID = BlockID;
 	CurrentLineIndex = 0;
 	bIsPlaying = true;
@@ -179,7 +219,10 @@ void UMPDialogueSubsystem::NotifyLineDisplayed(int32 LineIndex)
 		break;
 
 	case EMPDialogueAdvanceMode::WaitForEvent:
-		//이벤트 종료까지 대기
+		if (bEventSignalReceived)
+		{
+			GoToNextLine();		//타이핑 중에 신호가 먼저 옴
+		}
 		break;
 	}
 
@@ -203,6 +246,42 @@ const FMPDialogueLine* UMPDialogueSubsystem::GetCurrentLine() const
 
 }
 
+FText UMPDialogueSubsystem::GetSpeakerDisplayName(FName SpeakerID)
+{
+	if (SpeakerID.IsNone())
+	{
+		return FText::GetEmpty();
+	}
+
+	if (!SpeakerData)
+	{
+		SpeakerData = GetDefault<UMPGameSettings>()->SpeakerData.LoadSynchronous();
+	}
+
+	if (const FText* DisplayName = SpeakerData ? SpeakerData->FindDisplayName(SpeakerID) : nullptr)
+	{
+		return *DisplayName;
+	}
+
+	UE_LOG(LogMPDialogue, Warning, TEXT("SpeakerData에 없는 SpeakerID: %s - ID를 그대로 표시"), *SpeakerID.ToString());
+	return FText::FromName(SpeakerID);
+}
+
+bool UMPDialogueSubsystem::GetCurrentLineView(FText& OutSpeaker, FText& OutText, int32& OutLineIndex, bool& bOutDisplayed)
+{
+	const FMPDialogueLine* Line = bIsPlaying ? GetCurrentLine() : nullptr;
+	if (!Line)
+	{
+		return false;
+	}
+
+	OutSpeaker = GetSpeakerDisplayName(Line->SpeakerID);
+	OutText = Line->DialogueText;
+	OutLineIndex = CurrentLineIndex;
+	bOutDisplayed = bLineDisplayed;
+	return true;
+}
+
 void UMPDialogueSubsystem::StartCurrentLine()
 {
 	const FMPDialogueLine* Line = GetCurrentLine();
@@ -214,8 +293,20 @@ void UMPDialogueSubsystem::StartCurrentLine()
 	}
 
 	bLineDisplayed = false;
-	OnLineStarted.Broadcast(Line->SpeakerName, Line->DialogueText, CurrentLineIndex);
+	bEventSignalReceived = false;
 
+	StopVoice();		//이전 줄 보이스는 줄이 바뀌면 멈춤
+	if (USoundBase* Voice = Line->VoiceAudio.LoadSynchronous())
+	{
+		VoiceAudio = UGameplayStatics::SpawnSound2D(this, Voice);
+	}
+
+	OnLineStarted.Broadcast(GetSpeakerDisplayName(Line->SpeakerID), Line->DialogueText, CurrentLineIndex);
+
+	if (!OnLineStarted.IsBound())
+	{
+		NotifyLineDisplayed(CurrentLineIndex);		//표시할 위젯이 없으면 바로 표시 완료 처리
+	}
 }
 
 void UMPDialogueSubsystem::GoToNextLine()
@@ -252,8 +343,40 @@ void UMPDialogueSubsystem::FinishBlock(EMPFinishResult Result)
 	FinishCallback.ExecuteIfBound(Result);
 }
 
+void UMPDialogueSubsystem::EnsureDialogueWidget()
+{
+	if (OnLineStarted.IsBound())
+	{
+		return;		//레벨 BP 등에서 만든 대사창이 이미 듣고 있음
+	}
+
+	UClass* WidgetClass = GetDefault<UMPGameSettings>()->DialogueWidgetClass.LoadSynchronous();
+	APlayerController* PlayerController = GetWorld()->GetFirstPlayerController();
+	if (!WidgetClass || !PlayerController)
+	{
+		UE_LOG(LogMPDialogue, Warning, TEXT("대사창을 만들 수 없음 - MP Game 설정의 DialogueWidgetClass: %s, PlayerController: %s (대사가 화면에 안 보임)"),
+			*GetNameSafe(WidgetClass), *GetNameSafe(PlayerController));
+		return;
+	}
+
+	if (UMPDialogueWidget* Widget = CreateWidget<UMPDialogueWidget>(PlayerController, WidgetClass))
+	{
+		Widget->AddToViewport(100);		//미니게임 HUD(500), 화면 스텝(1000)보다 아래
+	}
+}
+
+void UMPDialogueSubsystem::StopVoice()
+{
+	if (IsValid(VoiceAudio))		//다 재생되면 자동으로 사라지므로 유효성 확인
+	{
+		VoiceAudio->Stop();
+	}
+	VoiceAudio = nullptr;
+}
+
 void UMPDialogueSubsystem::ResetPlaybackState()
 {
+	StopVoice();
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(AutoAdvanceTimerHandle);
@@ -261,6 +384,7 @@ void UMPDialogueSubsystem::ResetPlaybackState()
 
 	bIsPlaying = false;
 	bLineDisplayed = false;
+	bEventSignalReceived = false;
 	CurrentBlockID = NAME_None;
 	CurrentLineIndex = 0;
 

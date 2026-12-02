@@ -12,7 +12,6 @@ class UCameraComponent;
 class UInputMappingContext;
 class UInputAction;
 class UArmControlComponent;
-class UKumaInputRouterComponent;
 struct FInputActionValue;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogTemplateCharacter, Log, All);
@@ -55,10 +54,6 @@ class KUMAMARU_API AAMPPlayerCharacter : public ACharacter
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Arm IK", meta = (AllowPrivateAccess = "true"))
 	UArmControlComponent* ArmControl;
 
-	/** Routes the fixed Kuma input types to the current gameplay receiver. */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Kuma Input", meta = (AllowPrivateAccess = "true"))
-	UKumaInputRouterComponent* InputRouter;
-
 public:
 	// Sets default values for this character's properties
 	AAMPPlayerCharacter();
@@ -71,8 +66,6 @@ protected:
 
 	/** Called for looking input */
 	void Look(const FInputActionValue& Value);
-	void HandleMiniGameLookYaw(float Value);
-	void HandleMiniGameLookPitch(float Value);
 			
 
 protected:
@@ -85,12 +78,12 @@ public:
 
 	// Called to bind functionality to input
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
+	virtual void UnPossessed() override;
 
 		/** Returns CameraBoom subobject **/
 	FORCEINLINE class USpringArmComponent* GetCameraBoom() const { return CameraBoom; }
 	/** Returns FollowCamera subobject **/
 	FORCEINLINE class UCameraComponent* GetFollowCamera() const { return FollowCamera; }
-	FORCEINLINE class UKumaInputRouterComponent* GetInputRouter() const { return InputRouter; }
 	void SetMiniGameLookCameraEnabled(bool bEnabled);
 
 };
