@@ -16,11 +16,28 @@ DEFINE_LOG_CATEGORY_STATIC(LogMPGameProgress, Log, All);
 namespace
 {
 	const TCHAR* MPSaveSlot = TEXT("MPSave");
+
+	const UMPSaveGame* LoadSave()
+	{
+		return Cast<UMPSaveGame>(UGameplayStatics::LoadGameFromSlot(MPSaveSlot, 0));
+	}
 }
 
 void UMPGameProgressSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+
+	//SaveProgress가 세이브를 통째로 다시 쓰므로 이전 기록을 먼저 읽어 둠
+	if (const UMPSaveGame* Save = LoadSave())
+	{
+		Flags = Save->Flags;
+		ClearedChapterCount = Save->ClearedChapterCount;
+	}
+	else if (HasSaveGame())
+	{
+		bSaveUnreadable = true;
+		UE_LOG(LogMPGameProgress, Error, TEXT("세이브 파일을 읽을 수 없음 - 세이브 초기화 전까지 챕터를 열지 않음"));
+	}
 
 	FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &UMPGameProgressSubsystem::HandlePostLoadMap);
 }
@@ -45,10 +62,10 @@ void UMPGameProgressSubsystem::StartChapterAt(int32 Index)
 
 bool UMPGameProgressSubsystem::ContinueGame()
 {
-	const UMPSaveGame* Save = Cast<UMPSaveGame>(UGameplayStatics::LoadGameFromSlot(MPSaveSlot, 0));
+	const UMPSaveGame* Save = LoadSave();
 	if (!Save)
 	{
-		UE_LOG(LogMPGameProgress, Warning, TEXT("ContinueGame 실패 - 저장이 없음"));
+		UE_LOG(LogMPGameProgress, Warning, TEXT("ContinueGame 실패 - 저장이 없거나 읽을 수 없음"));
 		return false;
 	}
 
@@ -59,6 +76,33 @@ bool UMPGameProgressSubsystem::ContinueGame()
 bool UMPGameProgressSubsystem::HasSaveGame() const
 {
 	return UGameplayStatics::DoesSaveGameExist(MPSaveSlot, 0);
+}
+
+bool UMPGameProgressSubsystem::DeleteSaveGame()
+{
+	if (HasSaveGame() && !UGameplayStatics::DeleteGameInSlot(MPSaveSlot, 0))
+	{
+		UE_LOG(LogMPGameProgress, Error, TEXT("[Progress] 세이브 삭제 실패"));
+		return false;
+	}
+
+	Flags.Reset();
+	ClearedChapterCount = 0;
+	bSaveUnreadable = false;
+	UE_LOG(LogMPGameProgress, Log, TEXT("[Progress] 세이브 삭제"));
+	return true;
+}
+
+int32 UMPGameProgressSubsystem::GetSavedChapterIndex() const
+{
+	const UMPSaveGame* Save = LoadSave();
+	return Save ? Save->ChapterIndex : INDEX_NONE;
+}
+
+bool UMPGameProgressSubsystem::IsChapterUnlocked(int32 Index)
+{
+	const UMPGameFlowData* Flow = LoadGameFlowData();
+	return Flow && !bSaveUnreadable && CanOpenChapter(Index, ClearedChapterCount, Flow->GetChapters().Num());
 }
 
 bool UMPGameProgressSubsystem::SetLanguage(const FString& Culture)
@@ -86,6 +130,12 @@ const UMPGameFlowData* UMPGameProgressSubsystem::LoadGameFlowData()
 
 bool UMPGameProgressSubsystem::OpenChapter(int32 Index, FName StartStepID)
 {
+	if (bSaveUnreadable)
+	{
+		UE_LOG(LogMPGameProgress, Warning, TEXT("챕터 열기 실패 - 읽을 수 없는 세이브가 있음. 세이브 초기화 필요"));
+		return false;
+	}
+
 	const UMPGameFlowData* Flow = LoadGameFlowData();
 	if (!Flow)
 	{
@@ -162,6 +212,7 @@ void UMPGameProgressSubsystem::StartPendingChapter(TWeakObjectPtr<UWorld> WeakWo
 	//스텝 0이 체크포인트면 StartChapter 안에서 바로 저장되므로 먼저 채워 둠
 	CurrentChapterIndex = Index;
 	CurrentChapterData = ChapterData;
+	CurrentStepID = StartStepID;
 	ChapterSubsystem->OnCheckpointReached.AddUniqueDynamic(this, &UMPGameProgressSubsystem::HandleCheckpointReached);
 
 	//시작 화면이 UI Only로 키보드를 가져간 채 맵이 바뀌므로 게임으로 돌려줌
@@ -193,10 +244,13 @@ void UMPGameProgressSubsystem::HandleCheckpointReached(UMPChapterData* ChapterDa
 
 void UMPGameProgressSubsystem::SaveProgress(FName StepID)
 {
+	CurrentStepID = StepID;
+
 	UMPSaveGame* Save = NewObject<UMPSaveGame>();
 	Save->ChapterIndex = CurrentChapterIndex;
 	Save->StepID = StepID;
 	Save->Flags = Flags;
+	Save->ClearedChapterCount = ClearedChapterCount;
 
 	if (UGameplayStatics::SaveGameToSlot(Save, MPSaveSlot, 0))
 	{
@@ -218,6 +272,9 @@ void UMPGameProgressSubsystem::HandleChapterFinished(EMPFinishResult Result, int
 			Index, *UEnum::GetValueAsString(Result));
 		return;
 	}
+
+	ClearedChapterCount = FMath::Max(ClearedChapterCount, Index + 1);
+	SaveProgress(CurrentStepID);		//이어하기 지점은 그대로 두고 클리어 기록만 더함
 
 	const int32 NextIndex = Index + 1;
 	if (!GameFlowData || !GameFlowData->GetChapters().IsValidIndex(NextIndex))

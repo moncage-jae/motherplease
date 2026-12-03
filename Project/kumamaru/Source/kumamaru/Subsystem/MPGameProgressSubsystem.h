@@ -30,6 +30,20 @@ public:
     bool HasSaveGame() const;
 
     UFUNCTION(BlueprintCallable, Category = "Game Progress")
+    bool DeleteSaveGame();                      //이어하기 지점, 해금 기록, 플래그 삭제. 실패하면 아무것도 안 지움
+
+    int32 GetSavedChapterIndex() const;         //저장이 없거나 못 읽으면 INDEX_NONE
+
+    bool IsChapterUnlocked(int32 Index);
+    bool IsChapterCleared(int32 Index) const { return Index < ClearedChapterCount; }
+
+    //해금 규칙: 데이터가 있고, 클리어한 챕터이거나 바로 다음 챕터
+    static bool CanOpenChapter(int32 Index, int32 ClearedCount, int32 ChapterCount)
+    {
+        return Index >= 0 && Index < ChapterCount && Index <= ClearedCount;
+    }
+
+    UFUNCTION(BlueprintCallable, Category = "Game Progress")
     void SetFlag(FName Flag) { Flags.Add(Flag); }      //다음 체크포인트 때 함께 저장
 
     UFUNCTION(BlueprintPure, Category = "Game Progress")
@@ -51,7 +65,10 @@ private:
     int32 CurrentChapterIndex = INDEX_NONE;
     int32 PendingChapterIndex = INDEX_NONE;     //맵 로드가 끝나면 시작할 챕터
     FName PendingStartStepID;                   //맵 로드가 끝나면 이 스텝부터 시작
+    FName CurrentStepID;                        //마지막으로 저장했거나 이어한 스텝
     TSet<FName> Flags;
+    int32 ClearedChapterCount = 0;
+    bool bSaveUnreadable = false;               //깨진 세이브를 새 게임으로 덮어쓰지 않게 챕터 열기를 막음
 
     const UMPGameFlowData* LoadGameFlowData();
     bool OpenChapter(int32 Index, FName StartStepID);

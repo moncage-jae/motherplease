@@ -19,4 +19,7 @@ public:
 
     UPROPERTY(SaveGame)
     TSet<FName> Flags;                  //예전 KumaSaveGame::DialogueFlags 자리
+
+    UPROPERTY(SaveGame)
+    int32 ClearedChapterCount = 0;      //클리어한 챕터 수. 예전 세이브에는 없어서 0으로 읽힘
 };

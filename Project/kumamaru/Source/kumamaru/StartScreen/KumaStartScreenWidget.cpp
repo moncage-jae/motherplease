@@ -3,6 +3,7 @@
 #include "KumaStartScreenWidget.h"
 
 #include "Subsystem/MPGameProgressSubsystem.h"
+#include "Subsystem/MPOptionSubsystem.h"
 #include "Engine/GameInstance.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -12,12 +13,9 @@
 #include "Components/Slider.h"
 #include "Components/TextBlock.h"
 #include "Components/Widget.h"
-#include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "MediaPlayer.h"
 #include "MediaSource.h"
-#include "Sound/SoundClass.h"
-#include "Sound/SoundMix.h"
 
 namespace
 {
@@ -31,48 +29,80 @@ FString BuildChapterWidgetName(int32 ChapterIndex, const TCHAR* Suffix)
 {
 	return FString::Printf(TEXT("Chapter%d%s"), ChapterIndex + 1, Suffix);
 }
+
+const TCHAR* EnglishOption = TEXT("English");
+const TCHAR* KoreanOption = TEXT("한국어");
+
+//shortcut: 시작화면 글자만 담은 표. 게임 전체 번역을 시작하면 언리얼 번역 데이터로 옮김
+struct FKumaLocalText
+{
+	const TCHAR* WidgetName;
+	const TCHAR* English;
+	const TCHAR* Korean;
+};
+
+const FKumaLocalText PopupTexts[] =
+{
+	{ TEXT("StartPopupTitleText"), TEXT("START GAME"), TEXT("게임 시작") },
+	{ TEXT("StartCancelButtonText"), TEXT("RETURN"), TEXT("취소") },
+	{ TEXT("StartConfirmButtonText"), TEXT("START"), TEXT("시작") },
+	{ TEXT("ExitPopupTitleText"), TEXT("EXIT GAME"), TEXT("게임 종료") },
+	{ TEXT("ExitPopupDescription1Text"), TEXT("Do you want to quit game?"), TEXT("게임을 종료할까요?") },
+	{ TEXT("ExitPopupDescription2Text"), TEXT(""), TEXT("") },		//WBP에 남은 "Text Block" 임시 글자를 비움
+	{ TEXT("ExitCancelButtonText"), TEXT("RETURN"), TEXT("취소") },
+	{ TEXT("ExitConfirmButtonText"), TEXT("EXIT"), TEXT("종료") },
+	{ TEXT("ChapterTitleText"), TEXT("Select Chapter"), TEXT("챕터 선택") },
+	{ TEXT("ChapterDescriptionText"), TEXT("Cleared chapters can be replayed"), TEXT("클리어한 챕터는 다시 플레이할 수 있습니다") },
+	{ TEXT("OptionTitleText"), TEXT("OPTION"), TEXT("옵션") },
+	{ TEXT("SoundLabelText"), TEXT("Sound"), TEXT("사운드") },
+	{ TEXT("LanguageLabelText"), TEXT("Language"), TEXT("언어") },
+	{ TEXT("OptionResetLabelText"), TEXT("Reset Options"), TEXT("옵션 초기화") },
+	{ TEXT("SaveResetLabelText"), TEXT("Reset Save File"), TEXT("세이브 파일 초기화") },
+	{ TEXT("BrightnessLabelText"), TEXT("Brightness"), TEXT("화면 밝기") },
+	{ TEXT("OptionResetButtonText"), TEXT("Reset"), TEXT("초기화") },
+	{ TEXT("SaveResetRequestButtonText"), TEXT("Reset"), TEXT("초기화") },
+	{ TEXT("OptionCloseButtonText"), TEXT("Close"), TEXT("닫기") },
+	{ TEXT("SaveResetWarningTitleText"), TEXT("WARNING"), TEXT("경고") },
+	{ TEXT("SaveResetWarningDescription1Text"), TEXT("All save files will be permanently deleted."), TEXT("모든 세이브 파일이 영구적으로 삭제됩니다.") },
+	{ TEXT("SaveResetWarningDescription2Text"), TEXT("Deleted progress cannot be recovered."), TEXT("삭제된 진행 상황은 되돌릴 수 없습니다.") },
+	{ TEXT("SaveResetWarningDescription3Text"), TEXT("Are you sure you want to reset?"), TEXT("정말 초기화하시겠습니까?") },
+	{ TEXT("SaveResetCancelButtonText"), TEXT("Cancel"), TEXT("취소") },
+	{ TEXT("SaveResetConfirmButtonText"), TEXT("Reset"), TEXT("초기화") },
+};
+
+const TCHAR* ChapterNames[][2] =
+{
+	{ TEXT("Red Butterfly"), TEXT("붉은 나비") },
+	{ TEXT("Mother. Please"), TEXT("엄마.제발") },
+	{ TEXT("Scorching Evil"), TEXT("솟구치는 악") },
+	{ TEXT("Poppy and Lake"), TEXT("양귀비와 호수") },
+	{ TEXT("Barbatan"), TEXT("바르바탄") },
+};
 }
 
 FKumaStartChapterCardData::FKumaStartChapterCardData()
 	: ChapterNumber(1)
 	, ChapterNumberText(FText::GetEmpty())
-	, ChapterName(NSLOCTEXT("KumaStartScreen", "DefaultChapterName", "Chapter"))
-	, bCleared(false)
 {
 }
 
 UKumaStartScreenWidget::UKumaStartScreenWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
-	, bOpenChapterLevelOnCardClick(false)
 	, bAutoplayBackgroundMedia(true)
 	, LogoSpriteFrameInterval(0.12f)
 	, LogoPulseSpeed(3.0f)
 	, LogoPulseScaleAmount(0.025f)
-	, DefaultSoundVolume(100.0f)
-	, DefaultBrightness(100.0f)
-	, MaxBrightnessDimAlpha(0.7f)
-	, DefaultLanguage(TEXT("한국어"))
 	, ChapterNumberPrefixText(FText::FromString(TEXT("CHAPTER")))
 	, ActivePopup(EKumaStartScreenPopup::None)
 	, SelectedChapterIndex(INDEX_NONE)
 	, CurrentLogoFrameIndex(0)
 	, LogoFrameAccumulator(0.0f)
 	, LogoPulseTime(0.0f)
-	, SoundValue(100.0f)
-	, BrightnessValue(100.0f)
-	, CurrentLanguage(TEXT("한국어"))
 {
-	LanguageOptions.Add(TEXT("english"));
-	LanguageOptions.Add(TEXT("한국어"));
-	LanguageCultures.Add(TEXT("english"), TEXT("en"));
-	LanguageCultures.Add(TEXT("한국어"), TEXT("ko"));
-
 	for (int32 Index = 0; Index < 5; ++Index)
 	{
 		FKumaStartChapterCardData CardData;
 		CardData.ChapterNumber = Index + 1;
-		CardData.ChapterName = FText::FromString(FString::Printf(TEXT("Chapter %02d"), Index + 1));
-		CardData.bCleared = Index < 2;
 		ChapterCards.Add(CardData);
 	}
 }
@@ -81,28 +111,26 @@ void UKumaStartScreenWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 
-	if (LanguageOptions.IsEmpty())
+	Progress = UGameInstance::GetSubsystem<UMPGameProgressSubsystem>(GetGameInstance());
+	Options = UGameInstance::GetSubsystem<UMPOptionSubsystem>(GetGameInstance());
+	if (!Progress || !Options)
 	{
-		LanguageOptions.Add(TEXT("english"));
-		LanguageOptions.Add(TEXT("한국어"));
+		UE_LOG(LogTemp, Error, TEXT("[KumaStartScreen] Progress/Option subsystem is missing. Buttons stay unbound."));
+		return;
 	}
 
-	CurrentLanguage = LanguageOptions.Contains(DefaultLanguage) ? DefaultLanguage : LanguageOptions[0];
-	SoundValue = FMath::Clamp(DefaultSoundVolume, 0.0f, 100.0f);
-	BrightnessValue = FMath::Clamp(DefaultBrightness, 0.0f, 100.0f);
 	SelectedChapterIndex = INDEX_NONE;
 
 	CacheChapterCardWidgets();
 	BindWidgetEvents();
 	ApplyConfiguredBrushes();
 	RefreshOptionControls();
-	RefreshChapterCards();
+	RefreshTexts();
 	ClosePopup();
 
 	SetWidgetVisibility(MainMenuPanel, ESlateVisibility::Visible);
 	SetText(PlayTimeText, FText::FromString(TEXT("00:00:00")));
-	ApplySoundVolume(SoundValue / 100.0f);
-	ApplyBrightness(BrightnessValue / 100.0f);
+	SetWidgetVisibility(BrightnessOverlay, ESlateVisibility::Collapsed);		//밝기 막은 UMPOptionSubsystem이 게임 전체에 깖
 	StartBackgroundMedia();
 
 	if (!MainStartButton || !StartPopupPanel)
@@ -113,6 +141,11 @@ void UKumaStartScreenWidget::NativeConstruct()
 
 void UKumaStartScreenWidget::NativeDestruct()
 {
+	if (ActivePopup == EKumaStartScreenPopup::Option)
+	{
+		Options->SaveConfig();		//옵션을 연 채로 게임을 끈 경우
+	}
+
 	StopBackgroundMedia();
 	Super::NativeDestruct();
 }
@@ -163,6 +196,14 @@ void UKumaStartScreenWidget::NativeTick(const FGeometry& MyGeometry, float InDel
 
 void UKumaStartScreenWidget::ShowStartPopup()
 {
+	const bool bHasSave = Progress->HasSaveGame();
+	SetText(FindNamedWidget<UTextBlock>(WidgetTree, TEXT("StartPopupDescription1Text")), bHasSave
+		? PickText(TEXT("Continue game from saved file"), TEXT("저장된 지점부터 이어합니다"))
+		: PickText(TEXT("Start a new game"), TEXT("새 게임을 시작합니다")));
+	SetText(FindNamedWidget<UTextBlock>(WidgetTree, TEXT("StartPopupDescription2Text")), bHasSave
+		? GetChapterName(Progress->GetSavedChapterIndex())
+		: FText::FromString(TEXT("CHAPTER 01")));
+
 	ShowPopupPanel(EKumaStartScreenPopup::Start, StartPopupPanel);
 }
 
@@ -184,6 +225,11 @@ void UKumaStartScreenWidget::ShowExitPopup()
 
 void UKumaStartScreenWidget::ClosePopup()
 {
+	if (ActivePopup == EKumaStartScreenPopup::Option)
+	{
+		Options->SaveConfig();
+	}
+
 	ActivePopup = EKumaStartScreenPopup::None;
 
 	SetWidgetVisibility(PopupDimPanel, ESlateVisibility::Collapsed);
@@ -214,7 +260,7 @@ void UKumaStartScreenWidget::SelectChapterCard(int32 ChapterIndex)
 
 FString UKumaStartScreenWidget::GetCurrentLanguage() const
 {
-	return CurrentLanguage;
+	return Options && Options->IsKorean() ? KoreanOption : EnglishOption;
 }
 
 void UKumaStartScreenWidget::BindWidgetEvents()
@@ -319,13 +365,8 @@ void UKumaStartScreenWidget::BindWidgetEvents()
 	{
 		LanguageComboBox->OnSelectionChanged.RemoveAll(this);
 		LanguageComboBox->ClearOptions();
-		for (const FString& LanguageOption : LanguageOptions)
-		{
-			if (!LanguageOption.IsEmpty())
-			{
-				LanguageComboBox->AddOption(LanguageOption);
-			}
-		}
+		LanguageComboBox->AddOption(EnglishOption);
+		LanguageComboBox->AddOption(KoreanOption);
 		LanguageComboBox->OnSelectionChanged.AddDynamic(this, &UKumaStartScreenWidget::HandleLanguageChanged);
 	}
 
@@ -393,17 +434,17 @@ void UKumaStartScreenWidget::RefreshOptionControls()
 {
 	if (SoundSlider)
 	{
-		SoundSlider->SetValue(SoundValue / 100.0f);
+		SoundSlider->SetValue(Options->GetSoundVolume() / 100.0f);
 	}
 
 	if (BrightnessSlider)
 	{
-		BrightnessSlider->SetValue(BrightnessValue / 100.0f);
+		BrightnessSlider->SetValue(Options->GetBrightness() / 100.0f);
 	}
 
 	if (LanguageComboBox)
 	{
-		LanguageComboBox->SetSelectedOption(CurrentLanguage);
+		LanguageComboBox->SetSelectedOption(GetCurrentLanguage());
 	}
 
 	RefreshSliderValueText();
@@ -427,8 +468,13 @@ void UKumaStartScreenWidget::RefreshChapterCards()
 		SetImageBrushIfConfigured(CardWidgets.SelectImage, ChapterSelectBrush);
 
 		SetText(CardWidgets.NumberText, BuildChapterNumberText(CardData));
-		SetText(CardWidgets.NameText, CardData.ChapterName);
-		SetWidgetVisibility(CardWidgets.ClearImage, CardData.bCleared ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		const bool bUnlocked = Progress->IsChapterUnlocked(Index);
+		if (CardWidgets.Button)
+		{
+			CardWidgets.Button->SetIsEnabled(bUnlocked);
+		}
+		SetText(CardWidgets.NameText, bUnlocked ? GetChapterName(Index) : PickText(TEXT("Locked"), TEXT("잠김")));
+		SetWidgetVisibility(CardWidgets.ClearImage, bUnlocked && Progress->IsChapterCleared(Index) ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		SetWidgetVisibility(CardWidgets.SelectImage, Index == SelectedChapterIndex ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 }
@@ -469,58 +515,47 @@ void UKumaStartScreenWidget::ShowSaveResetWarningPopup()
 	ShowPopupPanel(EKumaStartScreenPopup::SaveResetWarning, SaveResetWarningPopupPanel);
 }
 
-void UKumaStartScreenWidget::OpenGameplayLevel()
-{
-	if (UMPGameProgressSubsystem* Progress = UGameInstance::GetSubsystem<UMPGameProgressSubsystem>(GetGameInstance()))
-	{
-		Progress->StartGame();
-	}
-}
-
 void UKumaStartScreenWidget::OpenChapterLevelIfAllowed(int32 ChapterIndex)
 {
-	if (!bOpenChapterLevelOnCardClick || !ChapterCards.IsValidIndex(ChapterIndex))
-	{
-		return;
-	}
-
-	if (UMPGameProgressSubsystem* Progress = UGameInstance::GetSubsystem<UMPGameProgressSubsystem>(GetGameInstance()))
+	if (Progress->IsChapterUnlocked(ChapterIndex))
 	{
 		Progress->StartChapterAt(ChapterIndex);		//카드 번호 = MP GameFlowData의 챕터 순서
 	}
 }
 
-void UKumaStartScreenWidget::ApplyLanguage()
+void UKumaStartScreenWidget::RefreshTexts()
 {
-	UMPGameProgressSubsystem* Progress = UGameInstance::GetSubsystem<UMPGameProgressSubsystem>(GetGameInstance());
-	if (const FString* Culture = LanguageCultures.Find(CurrentLanguage); Culture && Progress)
+	for (const FKumaLocalText& Text : PopupTexts)
 	{
-		Progress->SetLanguage(*Culture);
+		SetText(FindNamedWidget<UTextBlock>(WidgetTree, Text.WidgetName), PickText(Text.English, Text.Korean));
 	}
-	OnKumaStartScreenLanguageChanged(CurrentLanguage);
+
+	//제목의 Copperplate에는 한글이 없어서 한국어일 때만 챕터 제목의 SB_Aggro로 바꿈
+	const UTextBlock* FontSource = FindNamedWidget<UTextBlock>(WidgetTree, Options->IsKorean() ? TEXT("ChapterTitleText") : TEXT("MainStartButtonText"));
+	for (const TCHAR* TitleName : { TEXT("StartPopupTitleText"), TEXT("ExitPopupTitleText"), TEXT("SaveResetWarningTitleText") })
+	{
+		UTextBlock* Title = FindNamedWidget<UTextBlock>(WidgetTree, TitleName);
+		if (Title && FontSource)
+		{
+			FSlateFontInfo Font = Title->GetFont();
+			Font.FontObject = FontSource->GetFont().FontObject;
+			Title->SetFont(Font);
+		}
+	}
+
+	RefreshChapterCards();
 }
 
-void UKumaStartScreenWidget::ApplyBrightness(float InNormalizedBrightness)
+FText UKumaStartScreenWidget::PickText(const TCHAR* English, const TCHAR* Korean) const
 {
-	const float Clamped = FMath::Clamp(InNormalizedBrightness, 0.0f, 1.0f);
-	const float DimAlpha = FMath::Lerp(MaxBrightnessDimAlpha, 0.0f, Clamped);
-
-	if (BrightnessOverlay)
-	{
-		BrightnessOverlay->SetBrushColor(FLinearColor(0.0f, 0.0f, 0.0f, DimAlpha));
-	}
+	return FText::FromString(Options->IsKorean() ? Korean : English);
 }
 
-void UKumaStartScreenWidget::ApplySoundVolume(float InNormalizedVolume)
+FText UKumaStartScreenWidget::GetChapterName(int32 ChapterIndex) const
 {
-	if (!MasterSoundMix || !MasterSoundClass)
-	{
-		return;
-	}
-
-	const float Volume = FMath::Clamp(InNormalizedVolume, 0.0f, 1.0f);
-	UGameplayStatics::SetSoundMixClassOverride(this, MasterSoundMix, MasterSoundClass, Volume, 1.0f, 0.05f, true);
-	UGameplayStatics::PushSoundMixModifier(this, MasterSoundMix);
+	return ChapterIndex >= 0 && ChapterIndex < UE_ARRAY_COUNT(ChapterNames)
+		? PickText(ChapterNames[ChapterIndex][0], ChapterNames[ChapterIndex][1])
+		: FText::GetEmpty();
 }
 
 void UKumaStartScreenWidget::StartBackgroundMedia()
@@ -554,8 +589,8 @@ void UKumaStartScreenWidget::StopBackgroundMedia()
 
 void UKumaStartScreenWidget::RefreshSliderValueText()
 {
-	SetText(SoundValueText, FText::AsNumber(FMath::RoundToInt(SoundValue)));
-	SetText(BrightnessValueText, FText::AsNumber(FMath::RoundToInt(BrightnessValue)));
+	SetText(SoundValueText, FText::AsNumber(FMath::RoundToInt(Options->GetSoundVolume())));
+	SetText(BrightnessValueText, FText::AsNumber(FMath::RoundToInt(Options->GetBrightness())));
 }
 
 void UKumaStartScreenWidget::SetWidgetVisibility(UWidget* Widget, ESlateVisibility InVisibility) const
@@ -643,7 +678,14 @@ void UKumaStartScreenWidget::HandleMainExitClicked()
 
 void UKumaStartScreenWidget::HandleConfirmStartClicked()
 {
-	OpenGameplayLevel();
+	if (!Progress->HasSaveGame())
+	{
+		Progress->StartGame();
+	}
+	else if (!Progress->ContinueGame())
+	{
+		ClosePopup();		//못 읽는 세이브를 새 게임으로 덮어쓰지 않고 시작화면에 머묾
+	}
 }
 
 void UKumaStartScreenWidget::HandleCancelClicked()
@@ -658,14 +700,10 @@ void UKumaStartScreenWidget::HandleConfirmExitClicked()
 
 void UKumaStartScreenWidget::HandleOptionResetClicked()
 {
-	SoundValue = FMath::Clamp(DefaultSoundVolume, 0.0f, 100.0f);
-	BrightnessValue = FMath::Clamp(DefaultBrightness, 0.0f, 100.0f);
-	CurrentLanguage = LanguageOptions.Contains(DefaultLanguage) ? DefaultLanguage : LanguageOptions[0];
-
+	Options->ResetToDefaults();
 	RefreshOptionControls();
-	ApplySoundVolume(SoundValue / 100.0f);
-	ApplyBrightness(BrightnessValue / 100.0f);
-	ApplyLanguage();
+	RefreshTexts();
+	OnKumaStartScreenLanguageChanged(GetCurrentLanguage());
 }
 
 void UKumaStartScreenWidget::HandleSaveResetRequestedClicked()
@@ -675,8 +713,11 @@ void UKumaStartScreenWidget::HandleSaveResetRequestedClicked()
 
 void UKumaStartScreenWidget::HandleSaveResetConfirmClicked()
 {
-	UE_LOG(LogTemp, Log, TEXT("[KumaStartScreen] Save reset is disabled in this UI prototype."));
-	OnKumaStartScreenSaveResetPressedButDisabled();
+	if (Progress->DeleteSaveGame())
+	{
+		SelectedChapterIndex = INDEX_NONE;
+		RefreshChapterCards();
+	}
 	ShowOptionPopup();
 }
 
@@ -687,27 +728,26 @@ void UKumaStartScreenWidget::HandleSaveResetCancelClicked()
 
 void UKumaStartScreenWidget::HandleSoundSliderChanged(float Value)
 {
-	SoundValue = FMath::Clamp(Value, 0.0f, 1.0f) * 100.0f;
-	ApplySoundVolume(SoundValue / 100.0f);
+	Options->SetSoundVolume(Value * 100.0f);
 	RefreshSliderValueText();
 }
 
 void UKumaStartScreenWidget::HandleBrightnessSliderChanged(float Value)
 {
-	BrightnessValue = FMath::Clamp(Value, 0.0f, 1.0f) * 100.0f;
-	ApplyBrightness(BrightnessValue / 100.0f);
+	Options->SetBrightness(Value * 100.0f);
 	RefreshSliderValueText();
 }
 
-void UKumaStartScreenWidget::HandleLanguageChanged(FString SelectedItem, ESelectInfo::Type)
+void UKumaStartScreenWidget::HandleLanguageChanged(FString SelectedItem, ESelectInfo::Type SelectionType)
 {
-	if (SelectedItem.IsEmpty())
+	if (SelectedItem.IsEmpty() || SelectionType == ESelectInfo::Direct)		//Direct = 코드가 바꾼 것
 	{
 		return;
 	}
 
-	CurrentLanguage = SelectedItem;
-	ApplyLanguage();
+	Options->SetLanguage(SelectedItem == KoreanOption ? TEXT("ko") : TEXT("en"));
+	RefreshTexts();
+	OnKumaStartScreenLanguageChanged(SelectedItem);
 }
 
 void UKumaStartScreenWidget::HandleBackgroundMediaEnded()

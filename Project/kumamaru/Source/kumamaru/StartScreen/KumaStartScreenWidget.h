@@ -14,9 +14,9 @@ class UComboBoxString;
 class UImage;
 class UMediaPlayer;
 class UMediaSource;
+class UMPGameProgressSubsystem;
+class UMPOptionSubsystem;
 class USlider;
-class USoundClass;
-class USoundMix;
 class UTextBlock;
 class UWidget;
 
@@ -43,12 +43,6 @@ struct FKumaStartChapterCardData
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Chapter")
 	FText ChapterNumberText;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Chapter")
-	FText ChapterName;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Chapter")
-	bool bCleared;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Chapter")
 	FSlateBrush CardBackgroundBrush;
@@ -123,9 +117,6 @@ protected:
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "Kuma Start Screen")
 	void OnKumaStartScreenChapterSelected(int32 ChapterIndex);
-
-	UFUNCTION(BlueprintImplementableEvent, Category = "Kuma Start Screen")
-	void OnKumaStartScreenSaveResetPressedButDisabled();
 
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Kuma Start Screen|UMG")
 	TObjectPtr<UWidget> MainMenuPanel;
@@ -242,9 +233,6 @@ protected:
 	TObjectPtr<UButton> ExitCancelButton;
 
 private:
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Flow", meta = (AllowPrivateAccess = "true"))
-	bool bOpenChapterLevelOnCardClick;
-
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Media", meta = (AllowPrivateAccess = "true"))
 	bool bAutoplayBackgroundMedia;
 
@@ -299,30 +287,6 @@ private:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Brushes", meta = (AllowPrivateAccess = "true"))
 	FSlateBrush ChapterSelectBrush;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Option", meta = (ClampMin = "0.0", ClampMax = "100.0", AllowPrivateAccess = "true"))
-	float DefaultSoundVolume;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Option", meta = (ClampMin = "0.0", ClampMax = "100.0", AllowPrivateAccess = "true"))
-	float DefaultBrightness;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Option", meta = (ClampMin = "0.0", ClampMax = "1.0", AllowPrivateAccess = "true"))
-	float MaxBrightnessDimAlpha;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Option", meta = (AllowPrivateAccess = "true"))
-	FString DefaultLanguage;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Option", meta = (AllowPrivateAccess = "true"))
-	TArray<FString> LanguageOptions;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Option", meta = (AllowPrivateAccess = "true"))
-	TMap<FString, FString> LanguageCultures;    //콤보박스 표시 이름 → 컬처 ("english" → "en")
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Option", meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<USoundMix> MasterSoundMix;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Option", meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<USoundClass> MasterSoundClass;
-
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Chapter", meta = (AllowPrivateAccess = "true"))
 	FText ChapterNumberPrefixText;
 
@@ -332,14 +296,17 @@ private:
 	UPROPERTY(Transient)
 	TArray<FKumaStartBoundChapterCardWidgets> BoundChapterCards;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UMPGameProgressSubsystem> Progress;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMPOptionSubsystem> Options;
+
 	EKumaStartScreenPopup ActivePopup;
 	int32 SelectedChapterIndex;
 	int32 CurrentLogoFrameIndex;
 	float LogoFrameAccumulator;
 	float LogoPulseTime;
-	float SoundValue;
-	float BrightnessValue;
-	FString CurrentLanguage;
 
 	void BindWidgetEvents();
 	void CacheChapterCardWidgets();
@@ -349,11 +316,10 @@ private:
 	void ApplyLogoBrushToBoundImages(const FSlateBrush& Brush);
 	void ShowPopupPanel(EKumaStartScreenPopup PopupType, UWidget* PopupPanel);
 	void ShowSaveResetWarningPopup();
-	void OpenGameplayLevel();
 	void OpenChapterLevelIfAllowed(int32 ChapterIndex);
-	void ApplyLanguage();                       //CurrentLanguage를 MP에 전달 + BP 이벤트
-	void ApplyBrightness(float InNormalizedBrightness);
-	void ApplySoundVolume(float InNormalizedVolume);
+	void RefreshTexts();                        //팝업과 카드 글자를 지금 언어로
+	FText PickText(const TCHAR* English, const TCHAR* Korean) const;
+	FText GetChapterName(int32 ChapterIndex) const;
 	void StartBackgroundMedia();
 	void StopBackgroundMedia();
 	void RefreshSliderValueText();
