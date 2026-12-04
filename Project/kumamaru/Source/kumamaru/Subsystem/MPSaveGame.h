@@ -22,4 +22,7 @@ public:
 
     UPROPERTY(SaveGame)
     int32 ClearedChapterCount = 0;      //클리어한 챕터 수. 예전 세이브에는 없어서 0으로 읽힘
+
+    UPROPERTY(SaveGame)
+    double PlayTimeSeconds = 0.0;       //총 플레이 시간(초). 예전 세이브에는 없어서 0으로 읽힘
 };

@@ -90,14 +90,11 @@ UKumaStartScreenWidget::UKumaStartScreenWidget(const FObjectInitializer& ObjectI
 	: Super(ObjectInitializer)
 	, bAutoplayBackgroundMedia(true)
 	, LogoSpriteFrameInterval(0.12f)
-	, LogoPulseSpeed(3.0f)
-	, LogoPulseScaleAmount(0.025f)
 	, ChapterNumberPrefixText(FText::FromString(TEXT("CHAPTER")))
 	, ActivePopup(EKumaStartScreenPopup::None)
 	, SelectedChapterIndex(INDEX_NONE)
 	, CurrentLogoFrameIndex(0)
 	, LogoFrameAccumulator(0.0f)
-	, LogoPulseTime(0.0f)
 {
 	for (int32 Index = 0; Index < 5; ++Index)
 	{
@@ -129,7 +126,7 @@ void UKumaStartScreenWidget::NativeConstruct()
 	ClosePopup();
 
 	SetWidgetVisibility(MainMenuPanel, ESlateVisibility::Visible);
-	SetText(PlayTimeText, FText::FromString(TEXT("00:00:00")));
+	SetText(PlayTimeText, FText::FromString(Progress->FormatPlayTime(Progress->GetPlayTimeSeconds())));
 	SetWidgetVisibility(BrightnessOverlay, ESlateVisibility::Collapsed);		//밝기 막은 UMPOptionSubsystem이 게임 전체에 깖
 	StartBackgroundMedia();
 
@@ -153,24 +150,6 @@ void UKumaStartScreenWidget::NativeDestruct()
 void UKumaStartScreenWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
-
-	LogoPulseTime += InDeltaTime;
-	const float PulseScale = 1.0f + FMath::Sin(LogoPulseTime * LogoPulseSpeed) * LogoPulseScaleAmount;
-
-	if (MainLogoImage)
-	{
-		MainLogoImage->SetRenderScale(FVector2D(PulseScale, PulseScale));
-	}
-
-	if (StartPopupLogoImage)
-	{
-		StartPopupLogoImage->SetRenderScale(FVector2D(PulseScale, PulseScale));
-	}
-
-	if (ExitPopupLogoImage)
-	{
-		ExitPopupLogoImage->SetRenderScale(FVector2D(PulseScale, PulseScale));
-	}
 
 	if (LogoSpriteFrames.IsEmpty())
 	{
@@ -481,7 +460,6 @@ void UKumaStartScreenWidget::RefreshChapterCards()
 
 void UKumaStartScreenWidget::ApplyConfiguredBrushes()
 {
-	SetImageBrushIfConfigured(BackgroundVideoImage, BackgroundVideoBrush);
 	SetImageBrushIfConfigured(StartPopupBackgroundImage, StartPopupBackgroundBrush, PopupBackgroundBrush);
 	SetImageBrushIfConfigured(ChapterPopupBackgroundImage, ChapterPopupBackgroundBrush, PopupBackgroundBrush);
 	SetImageBrushIfConfigured(OptionPopupBackgroundImage, OptionPopupBackgroundBrush, PopupBackgroundBrush);
@@ -560,31 +538,29 @@ FText UKumaStartScreenWidget::GetChapterName(int32 ChapterIndex) const
 
 void UKumaStartScreenWidget::StartBackgroundMedia()
 {
-	if (!BackgroundMediaPlayer)
+	if (!BackgroundMediaPlayer || !BackgroundMediaSource || !bAutoplayBackgroundMedia)
 	{
 		return;
 	}
 
-	BackgroundMediaPlayer->OnEndReached.RemoveDynamic(this, &UKumaStartScreenWidget::HandleBackgroundMediaEnded);
-	BackgroundMediaPlayer->OnEndReached.AddDynamic(this, &UKumaStartScreenWidget::HandleBackgroundMediaEnded);
-	BackgroundMediaPlayer->SetLooping(true);
-
-	if (bAutoplayBackgroundMedia && BackgroundMediaSource)
+	BackgroundMediaPlayer->OnMediaOpened.AddUniqueDynamic(this, &UKumaStartScreenWidget::HandleBackgroundMediaOpened);
+	BackgroundMediaPlayer->OnEndReached.AddUniqueDynamic(this, &UKumaStartScreenWidget::HandleBackgroundMediaEnded);
+	BackgroundMediaPlayer->PlayOnOpen = true;
+	BackgroundMediaPlayer->SetLooping(false);		//WmfMedia의 반복 재생은 몇 번 돌고 멈춰서 HandleBackgroundMediaEnded가 다시 엶
+	if (!BackgroundMediaPlayer->OpenSource(BackgroundMediaSource))
 	{
-		BackgroundMediaPlayer->OpenSource(BackgroundMediaSource);
-		BackgroundMediaPlayer->Play();
+		UE_LOG(LogTemp, Warning, TEXT("[KumaStartScreen] Could not open the background video."));
 	}
 }
 
 void UKumaStartScreenWidget::StopBackgroundMedia()
 {
-	if (!BackgroundMediaPlayer)
+	if (BackgroundMediaPlayer)
 	{
-		return;
+		BackgroundMediaPlayer->OnMediaOpened.RemoveDynamic(this, &UKumaStartScreenWidget::HandleBackgroundMediaOpened);
+		BackgroundMediaPlayer->OnEndReached.RemoveDynamic(this, &UKumaStartScreenWidget::HandleBackgroundMediaEnded);
+		BackgroundMediaPlayer->Close();		//게임 속 TV와 같은 플레이어를 씀
 	}
-
-	BackgroundMediaPlayer->OnEndReached.RemoveDynamic(this, &UKumaStartScreenWidget::HandleBackgroundMediaEnded);
-	BackgroundMediaPlayer->Pause();
 }
 
 void UKumaStartScreenWidget::RefreshSliderValueText()
@@ -717,6 +693,7 @@ void UKumaStartScreenWidget::HandleSaveResetConfirmClicked()
 	{
 		SelectedChapterIndex = INDEX_NONE;
 		RefreshChapterCards();
+		SetText(PlayTimeText, FText::FromString(Progress->FormatPlayTime(Progress->GetPlayTimeSeconds())));
 	}
 	ShowOptionPopup();
 }
@@ -750,13 +727,14 @@ void UKumaStartScreenWidget::HandleLanguageChanged(FString SelectedItem, ESelect
 	OnKumaStartScreenLanguageChanged(SelectedItem);
 }
 
+void UKumaStartScreenWidget::HandleBackgroundMediaOpened(FString OpenedUrl)
+{
+	SetImageBrushIfConfigured(BackgroundVideoImage, BackgroundVideoBrush);		//열리기 전이나 실패하면 원래 그림
+}
+
 void UKumaStartScreenWidget::HandleBackgroundMediaEnded()
 {
-	if (BackgroundMediaPlayer)
-	{
-		BackgroundMediaPlayer->Rewind();
-		BackgroundMediaPlayer->Play();
-	}
+	BackgroundMediaPlayer->OpenSource(BackgroundMediaSource);
 }
 
 void UKumaStartScreenWidget::HandleChapterCard1Hovered()

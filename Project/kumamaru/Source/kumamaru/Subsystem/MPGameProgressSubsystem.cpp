@@ -32,6 +32,7 @@ void UMPGameProgressSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	{
 		Flags = Save->Flags;
 		ClearedChapterCount = Save->ClearedChapterCount;
+		PlayTimeSeconds = Save->PlayTimeSeconds;
 	}
 	else if (HasSaveGame())
 	{
@@ -39,11 +40,14 @@ void UMPGameProgressSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		UE_LOG(LogMPGameProgress, Error, TEXT("세이브 파일을 읽을 수 없음 - 세이브 초기화 전까지 챕터를 열지 않음"));
 	}
 
+	FCoreUObjectDelegates::PreLoadMap.AddUObject(this, &UMPGameProgressSubsystem::HandlePreLoadMap);
 	FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &UMPGameProgressSubsystem::HandlePostLoadMap);
 }
 
 void UMPGameProgressSubsystem::Deinitialize()
 {
+	StopPlayTime();		//챕터 도중에 게임을 끈 경우
+	FCoreUObjectDelegates::PreLoadMap.RemoveAll(this);
 	FCoreUObjectDelegates::PostLoadMapWithWorld.RemoveAll(this);
 
 	Super::Deinitialize();
@@ -88,6 +92,8 @@ bool UMPGameProgressSubsystem::DeleteSaveGame()
 
 	Flags.Reset();
 	ClearedChapterCount = 0;
+	PlayTimeSeconds = 0.0;
+	PlayStartTime = 0.0;
 	bSaveUnreadable = false;
 	UE_LOG(LogMPGameProgress, Log, TEXT("[Progress] 세이브 삭제"));
 	return true;
@@ -97,6 +103,46 @@ int32 UMPGameProgressSubsystem::GetSavedChapterIndex() const
 {
 	const UMPSaveGame* Save = LoadSave();
 	return Save ? Save->ChapterIndex : INDEX_NONE;
+}
+
+double UMPGameProgressSubsystem::GetPlayTimeSeconds() const
+{
+	return PlayTimeSeconds + (PlayStartTime > 0.0 ? FPlatformTime::Seconds() - PlayStartTime : 0.0);
+}
+
+FString UMPGameProgressSubsystem::FormatPlayTime(double Seconds)
+{
+	const int32 Total = FMath::FloorToInt32(Seconds);
+	return FString::Printf(TEXT("%02d:%02d:%02d"), Total / 3600, Total / 60 % 60, Total % 60);
+}
+
+void UMPGameProgressSubsystem::StopPlayTime()
+{
+	if (PlayStartTime <= 0.0)
+	{
+		return;
+	}
+
+	PlayTimeSeconds = GetPlayTimeSeconds();
+	PlayStartTime = 0.0;
+
+	//이어하기 지점은 그대로 두고 시간만 바꿈
+	UMPSaveGame* Save = Cast<UMPSaveGame>(UGameplayStatics::LoadGameFromSlot(MPSaveSlot, 0));
+	if (!Save)
+	{
+		UE_LOG(LogMPGameProgress, Warning, TEXT("[Progress] 플레이 시간 저장 실패 - 세이브를 읽을 수 없음"));
+		return;
+	}
+
+	Save->PlayTimeSeconds = PlayTimeSeconds;
+	if (UGameplayStatics::SaveGameToSlot(Save, MPSaveSlot, 0))
+	{
+		UE_LOG(LogMPGameProgress, Log, TEXT("[Progress] 플레이 시간 저장 - %s"), *FormatPlayTime(PlayTimeSeconds));
+	}
+	else
+	{
+		UE_LOG(LogMPGameProgress, Error, TEXT("[Progress] 플레이 시간 저장 실패"));
+	}
 }
 
 bool UMPGameProgressSubsystem::IsChapterUnlocked(int32 Index)
@@ -226,9 +272,11 @@ void UMPGameProgressSubsystem::StartPendingChapter(TWeakObjectPtr<UWorld> WeakWo
 		SaveProgress(NAME_None);		//챕터 처음도 이어하기 지점
 	}
 
+	PlayStartTime = FPlatformTime::Seconds();
 	if (!ChapterSubsystem->StartChapter(ChapterData,
 		FMPOnExecutionFinished::CreateUObject(this, &UMPGameProgressSubsystem::HandleChapterFinished, Index), StartStepID))
 	{
+		PlayStartTime = 0.0;
 		CurrentChapterIndex = INDEX_NONE;
 		CurrentChapterData = nullptr;
 	}
@@ -251,6 +299,7 @@ void UMPGameProgressSubsystem::SaveProgress(FName StepID)
 	Save->StepID = StepID;
 	Save->Flags = Flags;
 	Save->ClearedChapterCount = ClearedChapterCount;
+	Save->PlayTimeSeconds = GetPlayTimeSeconds();
 
 	if (UGameplayStatics::SaveGameToSlot(Save, MPSaveSlot, 0))
 	{
@@ -264,6 +313,7 @@ void UMPGameProgressSubsystem::SaveProgress(FName StepID)
 
 void UMPGameProgressSubsystem::HandleChapterFinished(EMPFinishResult Result, int32 Index)
 {
+	StopPlayTime();
 	CurrentChapterData = nullptr;
 
 	if (Result != EMPFinishResult::Completed)

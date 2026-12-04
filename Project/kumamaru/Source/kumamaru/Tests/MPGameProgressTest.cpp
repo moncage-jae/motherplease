@@ -20,4 +20,18 @@ bool FMPChapterUnlockTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMPPlayTimeFormatTest, "Kuma.Progress.PlayTimeFormat",
+	EAutomationTestFlags::ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FMPPlayTimeFormatTest::RunTest(const FString& Parameters)
+{
+	using Progress = UMPGameProgressSubsystem;
+
+	TestEqual(TEXT("No record"), Progress::FormatPlayTime(0.0), FString(TEXT("00:00:00")));
+	TestEqual(TEXT("Rounds down"), Progress::FormatPlayTime(59.9), FString(TEXT("00:00:59")));
+	TestEqual(TEXT("Hour carry"), Progress::FormatPlayTime(3661.0), FString(TEXT("01:01:01")));
+	TestEqual(TEXT("Over a day"), Progress::FormatPlayTime(90000.0), FString(TEXT("25:00:00")));
+	return true;
+}
+
 #endif

@@ -254,12 +254,6 @@ private:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Brushes", meta = (ClampMin = "0.01", AllowPrivateAccess = "true"))
 	float LogoSpriteFrameInterval;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Brushes", meta = (ClampMin = "0.0", AllowPrivateAccess = "true"))
-	float LogoPulseSpeed;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Brushes", meta = (ClampMin = "0.0", AllowPrivateAccess = "true"))
-	float LogoPulseScaleAmount;
-
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kuma Start Screen|Brushes", meta = (AllowPrivateAccess = "true"))
 	FSlateBrush PopupBackgroundBrush;
 
@@ -306,7 +300,6 @@ private:
 	int32 SelectedChapterIndex;
 	int32 CurrentLogoFrameIndex;
 	float LogoFrameAccumulator;
-	float LogoPulseTime;
 
 	void BindWidgetEvents();
 	void CacheChapterCardWidgets();
@@ -372,6 +365,9 @@ private:
 
 	UFUNCTION()
 	void HandleLanguageChanged(FString SelectedItem, ESelectInfo::Type SelectionType);
+
+	UFUNCTION()
+	void HandleBackgroundMediaOpened(FString OpenedUrl);
 
 	UFUNCTION()
 	void HandleBackgroundMediaEnded();

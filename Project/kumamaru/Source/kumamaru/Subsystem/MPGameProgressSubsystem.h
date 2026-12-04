@@ -43,6 +43,9 @@ public:
         return Index >= 0 && Index < ChapterCount && Index <= ClearedCount;
     }
 
+    double GetPlayTimeSeconds() const;          //저장된 시간 + 지금 챕터에서 흐른 시간
+    static FString FormatPlayTime(double Seconds);      //시:분:초
+
     UFUNCTION(BlueprintCallable, Category = "Game Progress")
     void SetFlag(FName Flag) { Flags.Add(Flag); }      //다음 체크포인트 때 함께 저장
 
@@ -68,11 +71,15 @@ private:
     FName CurrentStepID;                        //마지막으로 저장했거나 이어한 스텝
     TSet<FName> Flags;
     int32 ClearedChapterCount = 0;
+    double PlayTimeSeconds = 0.0;
+    double PlayStartTime = 0.0;                 //챕터가 진행 중일 때만 0이 아님
     bool bSaveUnreadable = false;               //깨진 세이브를 새 게임으로 덮어쓰지 않게 챕터 열기를 막음
 
     const UMPGameFlowData* LoadGameFlowData();
     bool OpenChapter(int32 Index, FName StartStepID);
     void SaveProgress(FName StepID);
+    void StopPlayTime();                        //시간을 멈추고 세이브의 시간만 갱신
+    void HandlePreLoadMap(const FString& MapName) { StopPlayTime(); }
     void HandlePostLoadMap(UWorld* LoadedWorld);
     void StartPendingChapter(TWeakObjectPtr<UWorld> WeakWorld, int32 Index, FName StartStepID);
 
